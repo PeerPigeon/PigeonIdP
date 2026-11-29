@@ -1,0 +1,117 @@
+/**
+ * Accounts kept on the mesh's storage servers (PigeonFS), not on relays.
+ *
+ * Any PeerPigeon app finds any account here, whatever relay it is on:
+ *
+ *   - **The name.** A write-once record in one shared room (ACCOUNTS_ROOM), `name/<namespace>/<alias key>`,
+ *     holding the account's first record. The first claim for a name is the only one: the storage servers
+ *     keep a write-once record as it was first written, and so do peers. A claim proves itself (the record
+ *     inside is signed by the account's own key), so anyone holding a record can claim its name for it:
+ *     that is how accounts move over from relays.
+ *   - **Changes** (a new password, the move to post-quantum keys) go in the account's own room, which only
+ *     its key can write to (an owned room: the servers take nothing else in it). The newest record there
+ *     by the same key wins; once a name has post-quantum keys, only records with those keys count.
+ *
+ * Nothing here sees a password or a private key: records carry the keys sealed with the password.
+ *
+ *   import { createAccountStore } from 'pigeonidp/accounts';
+ *   const accounts = createAccountStore({ open: (room, options) => node.openStorage(room, options) });
+ *   await accounts.publish(record, keys);            // 'ok' | 'taken'
+ *   const record = await accounts.find('pigeon-chess', 'alice');
+ *
+ * `open(room, { owner, signingKeys })` opens a PeerPigeon storage room kept on the storage servers
+ * (PeerPigeonNode.openStorage does).
+ */
+import { aliasKey, compareAccountRecords, verifyAccountRecord } from './records.js';
+
+/** The shared room that holds every name. */
+export const ACCOUNTS_ROOM = 'pigeonidp/accounts';
+/** An account's own room: only its key writes there. */
+export const accountRoom = (namespace) => `pigeonidp/account/${namespace}`;
+export const nameKey = (namespace, alias) => `name/${namespace}/${aliasKey(alias)}`;
+
+const RECORD_KEY = 'record';
+
+export function createAccountStore({ open, timeoutMs = 5000 } = {}) {
+  if (typeof open !== 'function') throw new Error('createAccountStore needs open(room, options)');
+  let names = null;
+  const namesRoom = () => (names ??= Promise.resolve(open(ACCOUNTS_ROOM, {})).catch((error) => { names = null; throw error; }));
+
+  const read = async (storage, space, key) => {
+    const found = await storage.retrieve(space, key, { timeoutMs }).catch(() => null);
+    return found?.value ?? null;
+  };
+
+  /** The record that claimed a name (verified), or null. */
+  async function claimOf(namespace, alias) {
+    const claim = await read(await namesRoom(), 'frozen', nameKey(namespace, alias));
+    const record = claim?.record;
+    if (!record || !(await verifyAccountRecord(record))) return null;
+    return record.namespace === namespace && aliasKey(record.alias) === aliasKey(alias) ? record : null;
+  }
+
+  /** The newest record in the account's own room, if it follows on from the claim. */
+  async function latest(claimed) {
+    let room = null;
+    try {
+      room = await open(accountRoom(claimed.namespace), { owner: claimed.pub, signingKeys: null });
+      const record = await read(room, 'public', RECORD_KEY);
+      if (!record || !(await verifyAccountRecord(record))) return claimed;
+      if (record.namespace !== claimed.namespace || aliasKey(record.alias) !== aliasKey(claimed.alias)) return claimed;
+      return compareAccountRecords(claimed, record) === 'accept' ? record : claimed;
+    } catch {
+      return claimed;
+    } finally {
+      await room?.close?.().catch?.(() => {});
+    }
+  }
+
+  /** The account's newest verified record, or null when nobody has the name. waitMs: keep asking that long. */
+  async function find(namespace, alias, { waitMs = 0 } = {}) {
+    const deadline = Date.now() + Math.max(0, Number(waitMs) || 0);
+    for (;;) {
+      const claimed = await claimOf(namespace, alias);
+      if (claimed) return latest(claimed);
+      if (Date.now() >= deadline) return null;
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  }
+
+  /**
+   * Keep a record: claims its name when nobody has, and with its keys (`keys`, the account's pair) puts a
+   * newer record in the account's room. 'taken': the name is another key's. Without keys only the name is
+   * claimed (moving a record over from elsewhere).
+   */
+  async function publish(record, keys = null) {
+    if (!(await verifyAccountRecord(record))) throw new Error('not a valid account record');
+    const { namespace, alias } = record;
+    let claimed = await claimOf(namespace, alias);
+    if (!claimed) {
+      await (await namesRoom()).put('frozen', nameKey(namespace, alias), { v: 1, record }, { waitForServers: true }).catch(() => {});
+      claimed = await claimOf(namespace, alias); // whoever was first
+      if (!claimed) throw new Error('the storage servers did not take the name');
+    }
+    if (compareAccountRecords(claimed, record) === 'taken') return 'taken';
+    if (claimed === record || JSON.stringify(claimed) === JSON.stringify(record) || !keys) return 'ok';
+    if (keys.pub !== record.pub || !keys.priv) throw new Error("the keys are not this record's");
+    const now = await latest(claimed);
+    const order = compareAccountRecords(now, record);
+    if (order === 'taken') return 'taken';
+    if (order === 'stale') return 'ok';
+    const room = await open(accountRoom(namespace), { owner: record.pub, signingKeys: { pub: keys.pub, priv: keys.priv } });
+    try {
+      await room.put('public', RECORD_KEY, record, { waitForServers: true });
+    } finally {
+      await room.close?.().catch?.(() => {});
+    }
+    return 'ok';
+  }
+
+  async function close() {
+    const room = await names?.catch(() => null);
+    names = null;
+    await room?.close?.().catch?.(() => {});
+  }
+
+  return { find, publish, close };
+}

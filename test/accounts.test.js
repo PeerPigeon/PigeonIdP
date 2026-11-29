@@ -1,0 +1,84 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { generateRandomPair } from 'unsea';
+
+import { createAccountRecord, updateAccountRecord, upgradeAccountRecord } from '../records.js';
+import { ACCOUNTS_ROOM, accountRoom, createAccountStore, nameKey } from '../accounts.js';
+
+const NS = 'pigeon-chess';
+
+/** Storage servers as the store sees them: write-once records stay as first written, owned rooms take only their owner. */
+function fakeServers() {
+  const rooms = new Map();
+  const roomOf = (name, owner) => {
+    const id = owner ? `owned:${owner}:${name}` : name;
+    if (!rooms.has(id)) rooms.set(id, new Map());
+    return rooms.get(id);
+  };
+  const open = async (name, { owner, signingKeys } = {}) => {
+    const data = roomOf(name, owner);
+    return {
+      async retrieve(space, key) { const value = data.get(`${space}:${key}`); return value === undefined ? null : { value: structuredClone(value) }; },
+      async put(space, key, value) {
+        if (owner && signingKeys?.pub !== owner) throw new Error('Only its owner writes to this room');
+        if (space === 'frozen' && data.has(`${space}:${key}`)) throw new Error('frozen');
+        data.set(`${space}:${key}`, structuredClone(value));
+      },
+      async close() {},
+    };
+  };
+  return { open, rooms, roomOf };
+}
+
+test('a name is claimed by its first account and found from anywhere', async () => {
+  const servers = fakeServers();
+  const store = createAccountStore({ open: servers.open });
+  const keys = await generateRandomPair();
+  const record = await createAccountRecord({ alias: 'Alice', namespace: NS, keys, password: 'Correct-Horse-9' });
+  assert.equal(await store.publish(record, keys), 'ok');
+  const found = await createAccountStore({ open: servers.open }).find(NS, 'alice');
+  assert.equal(found.pub, keys.pub);
+  assert.ok(servers.roomOf(ACCOUNTS_ROOM).has(`frozen:${nameKey(NS, 'alice')}`));
+});
+
+test('another key cannot take a claimed name', async () => {
+  const servers = fakeServers();
+  const store = createAccountStore({ open: servers.open });
+  const a = await generateRandomPair();
+  const b = await generateRandomPair();
+  await store.publish(await createAccountRecord({ alias: 'bob', namespace: NS, keys: a, password: 'Correct-Horse-9' }), a);
+  const theirs = await createAccountRecord({ alias: 'Bob', namespace: NS, keys: b, password: 'Correct-Horse-9' });
+  assert.equal(await store.publish(theirs, b), 'taken');
+  assert.equal((await store.find(NS, 'bob')).pub, a.pub);
+});
+
+test("an account's newer record comes from its own room; nobody else can put one there", async () => {
+  const servers = fakeServers();
+  const store = createAccountStore({ open: servers.open });
+  const keys = await generateRandomPair();
+  const first = await createAccountRecord({ alias: 'carol', namespace: NS, keys, password: 'Correct-Horse-9' });
+  await store.publish(first, keys);
+  const second = await updateAccountRecord(first, { keys, password: 'Another-Horse-10' });
+  assert.equal(await store.publish(second, keys), 'ok');
+  assert.equal((await store.find(NS, 'carol')).seq, second.seq);
+  const other = await generateRandomPair();
+  await assert.rejects(store.publish(second, other));
+  const room = await servers.open(accountRoom(NS), { owner: keys.pub, signingKeys: other });
+  await assert.rejects(room.put('public', 'record', second));
+});
+
+test('a record moved over without keys claims its name; a version 1 account moves to post-quantum keys', async () => {
+  const servers = fakeServers();
+  const store = createAccountStore({ open: servers.open });
+  const keys = await generateRandomPair();
+  const legacy = await createAccountRecord({ alias: 'dave', namespace: NS, keys, password: 'Correct-Horse-9', legacy: true });
+  assert.equal(await store.publish(legacy), 'ok');
+  const { keys: upgradedKeys, record: upgraded } = await upgradeAccountRecord(legacy, 'Correct-Horse-9');
+  assert.equal(await store.publish(upgraded, upgradedKeys), 'ok');
+  assert.equal((await store.find(NS, 'dave')).v, 2);
+});
+
+test('a name nobody has is not found', async () => {
+  const store = createAccountStore({ open: fakeServers().open });
+  assert.equal(await store.find(NS, 'nobody'), null);
+});

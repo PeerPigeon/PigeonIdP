@@ -91,36 +91,41 @@ See [examples/browser-example.html](examples/browser-example.html) for a full in
 
 **Note on Password Storage**: The password parameter for `createIdentity()` enables encrypted key storage using IndexedDB, which is only available in browsers. In Node.js environments, omit the password parameter or keys will not be persisted. For server-side key persistence, implement your own storage solution using the `exportKeys()` and `importKeys()` methods.
 
-## Accounts on relays
+## Accounts on the mesh
 
-A freertc node relay is a PigeonIdP server for the browsers connected to it
-(on by default; `FREERTC_IDP=off` turns it off). It keeps signed account
-records in `identities.json` in its data folder, so accounts survive restarts
-and can be logged into from a new device even when none of the owner's other
-devices is online.
+Accounts are kept on the mesh's storage servers (PigeonFS), not on relays, so
+any PeerPigeon app finds any account whatever relay it is on
+(`pigeonidp/accounts`):
 
 ```javascript
-import { createAccountRecord, openAccountRecord, updateAccountRecord, verifyAccountRecord } from 'pigeonidp/records';
+import { createAccountRecord, openAccountRecord } from 'pigeonidp/records';
+import { createAccountStore } from 'pigeonidp/accounts';
 
-// Register: the record carries the private keys encrypted with the password,
+// A PeerPigeonNode's storage rooms, kept on the storage servers.
+const accounts = createAccountStore({ open: (room, options) => node.openStorage(room, options) });
+
+// Register: the record carries the private keys sealed with the password,
 // and is signed with the account's own key.
 const record = await createAccountRecord({ alias: 'alice', namespace: 'my-app', keys, password });
+await accounts.publish(record, keys); // 'ok', or 'taken' when the name is another key's
 
-// Log in on another device: fetch the record, then open it.
-const keys = await openAccountRecord(record, password); // throws on a wrong password
+// Log in on another device: find the record, then open it.
+const found = await accounts.find('my-app', 'alice', { waitMs: 15000 });
+const keys = await openAccountRecord(found, password); // throws on a wrong password
 ```
 
-A relay stores the first record for a name and afterwards only a newer one
-signed by the same key (`'taken'` otherwise), so a name cannot be taken over by
-registering it again. It never sees a password or an unencrypted key. The store
-itself is `pigeonidp/relay`:
+- **The name** is a write-once record in one shared room (`pigeonidp/accounts`)
+  holding the account's first record. The first claim is the only one: the
+  storage servers keep a write-once record as first written. A claim proves
+  itself (the record in it is signed by the account's key), so a record can be
+  moved over from elsewhere without its keys: `accounts.publish(record)`.
+- **Changes** (a new password, post-quantum keys) go in the account's own
+  room, which only its key can write to. The newest record there by the same
+  key wins.
+- Nothing here sees a password or an unencrypted key.
 
-```javascript
-import { createRelayIdentityStore } from 'pigeonidp/relay';
-const store = await createRelayIdentityStore({ dataDir: '.freertc-relay' });
-await store.handle({ action: 'idp-put', record });            // { ok: true, stored: true }
-await store.handle({ action: 'idp-get', namespace, alias });  // { ok: true, record }
-```
+`pigeonidp/relay` (accounts kept by a relay, in `identities.json`) is from
+before this and is kept only so old stores can be moved over.
 
 ### Post-quantum accounts (version 2 records)
 
@@ -133,12 +138,9 @@ computer that breaks P-256 cannot forge or take over such an account.
   `upgradeAccountRecord(record, password)` turns one into a version 2 record
   with the same `pub`, signed by both keys; publish it and keep the returned
   keys. Do it at login, while P-256 is still unbroken.
-- Once a name has a version 2 record, a relay only replaces it with a
-  version 2 record carrying the same `qpub` (`'taken'` otherwise), so it can
-  be neither downgraded nor handed to another post-quantum key.
-- Relays take new names only as version 2 records (`'upgrade'` otherwise).
-- Local relays share accounts with the other local relays they federate with
-  (`otherRelays`, over their `POST /api/v1/idp`).
+- Once an account has a version 2 record, only version 2 records carrying the
+  same `qpub` replace it, so it can be neither downgraded nor handed to another
+  post-quantum key.
 
 ## SAML 2.0 Identity Provider
 
