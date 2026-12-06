@@ -124,9 +124,6 @@ const keys = await openAccountRecord(found, password); // throws on a wrong pass
   key wins.
 - Nothing here sees a password or an unencrypted key.
 
-`pigeonidp/relay` (accounts kept by a relay, in `identities.json`) is from
-before this and is kept only so old stores can be moved over.
-
 ### Post-quantum accounts (version 2 records)
 
 Records are version 2: the account's key pair (unsea 3) carries ML-DSA-65 and

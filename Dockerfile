@@ -1,5 +1,5 @@
 # Use official Node.js LTS image
-FROM node:20-alpine
+FROM node:22-alpine
 
 # Set working directory
 WORKDIR /app
@@ -7,11 +7,14 @@ WORKDIR /app
 # Copy package files
 COPY package*.json ./
 
-# Install dependencies
-RUN npm ci --omit=dev
+# Install dependencies (express and cors are optional peers, needed by the server)
+RUN npm ci --omit=dev && npm install --no-save --omit=dev express@^4.18.2 cors@^2.8.5
 
 # Copy application files
 COPY . .
+
+# Run as the unprivileged node user
+USER node
 
 # Expose port
 EXPOSE 3000

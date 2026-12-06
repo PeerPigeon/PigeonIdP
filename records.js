@@ -13,7 +13,7 @@
  * signed by both keys (upgradeAccountRecord); from then on its name only
  * takes version 2 records with that same qpub, so it cannot be downgraded or
  * handed to another post-quantum key. Anyone holding a record can check it, and a store
- * (a relay, see relay.js) keeps a name for the key that registered it first:
+ * (the storage servers, see accounts.js) keeps a name for the key that registered it first:
  * an update is accepted only when it is signed by that same key and carries a
  * higher sequence number. So a name cannot be taken over by registering it
  * again, and a record cannot be forged or rolled back.

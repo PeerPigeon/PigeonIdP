@@ -33,7 +33,6 @@
     ".": "./index.js",
     "./records": "./records.js",
     "./accounts": "./accounts.js",
-    "./relay": "./relay.js",
     "./saml": "./saml.js",
     "./package.json": "./package.json"
   },
@@ -41,7 +40,6 @@
     "index.js",
     "records.js",
     "accounts.js",
-    "relay.js",
     "saml.js",
     "server.js",
     "README.md",

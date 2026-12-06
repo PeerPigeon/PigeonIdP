@@ -20,6 +20,20 @@ const SIGNALING_SERVERS = process.env.SIGNALING_SERVERS
 const IDP_ENTITY_ID = process.env.IDP_ENTITY_ID || `http://localhost:${PORT}`;
 const IDP_SSO_URL = process.env.IDP_SSO_URL || `${IDP_ENTITY_ID}/saml/sso`;
 
+// Security headers on every answer. The SAML pages post a form to the service provider's address
+// (form-action), with their own small inline style and script.
+app.disable('x-powered-by');
+app.use((req, res, next) => {
+  res.set({
+    'Strict-Transport-Security': 'max-age=31536000; includeSubDomains',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': 'DENY',
+    'Referrer-Policy': 'no-referrer',
+    'Content-Security-Policy': "default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; form-action *; frame-ancestors 'none'; base-uri 'none'",
+  });
+  next();
+});
+
 // Middleware
 app.use(cors());
 app.use(express.json());
