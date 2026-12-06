@@ -514,7 +514,7 @@ For issues and questions:
 ## Related Projects
 
 - [PeerPigeon](https://github.com/PeerPigeon/PeerPigeon) - WebRTC mesh networking library
-- [UnSEA](https://github.com/draeder/unsea) - Cryptographic toolkit
+- [UnSEA](https://github.com/PeerPigeon/unsea) - Cryptographic toolkit
 - [PigeonHub](https://github.com/PeerPigeon/PigeonHub) - P2P hub server (planned integration)
 
 ## Author
