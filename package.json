@@ -5,9 +5,10 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "test": "node --test test/records.test.js test/accounts.test.js && node test/test.js",
+    "test": "node --test test/records.test.js test/accounts.test.js test/vectors.test.js && node test/test.js",
     "start": "node server.js",
-    "test:no-webcrypto": "node --import ./test/without-webcrypto.mjs --test test/records.test.js"
+    "test:no-webcrypto": "node --import ./test/without-webcrypto.mjs --test test/records.test.js test/vectors.test.js",
+    "vectors": "node scripts/make-vectors.mjs"
   },
   "keywords": [
     "p2p",

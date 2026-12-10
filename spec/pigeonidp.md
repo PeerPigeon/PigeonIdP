@@ -1,0 +1,171 @@
+# PigeonIdP specification
+
+**Revision:** 1 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`)
+**Status:** normative for PigeonIdP and for every app or server that reads, checks or stores accounts
+**Vectors:** [`vectors.json`](vectors.json), checked by `test/vectors.test.js`
+**Builds on:** UnSea (`unsea/spec/unsea.md`): key pairs (§2), hybrid signatures (§3.3), password
+encryption (§5). PeerPigeon storage: write-once (`frozen`) records and owned rooms.
+
+The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are as in RFC 2119. Text marked *Note* is
+not normative.
+
+## Changelog
+
+- **Revision 1:** first written. Post-quantum accounts are required for everything new (§0).
+
+---
+
+## 0. Post-quantum is required
+
+0.1 Every new account record MUST be version 2 (§2.1): post-quantum keys (`qpub`, `kpub`) and a hybrid
+signature (UnSea §3.3), with keys sealed by Argon2id (UnSea §5.1).
+
+0.2 Every update to an account MUST be version 2, whatever version it was before (§4.2). Once an account
+has a version 2 record, no version 1 record and no other `qpub` may replace it (§4.3).
+
+0.3 Version 1 records (P-256 only) MUST still verify and open, so existing accounts keep working. They
+MUST NOT be written for new accounts. An account still on version 1 SHOULD be upgraded at its owner's
+next sign-in (§4.4).
+
+*Note (known gap):* `createAccountRecord({ legacy: true })` still writes a version 1 record. It exists
+for tests and for re-creating old data, and MUST NOT be used for new accounts.
+
+## 1. Names
+
+1.1 An account is a **name** (`alias`) within a **namespace**, for example `alice` in `pigeon-chess`.
+
+1.2 A name is looked up by its **key**: trimmed and lower-cased (`aliasKey`), so `Alice` and `alice`
+are one account. The record keeps the name as written (trimmed): that is how it is shown.
+
+1.3 A valid name key is 1 to 64 characters with no control characters (U+0000 to U+001F). A valid
+namespace is the same, not lower-cased.
+
+1.4 **A name belongs to the first key that claims it, for ever.** A claim (§4.1) MUST NOT be overwritten
+or deleted by anyone, its owner included. Anything that could let a second claim win is a security bug.
+
+## 2. Account records
+
+2.1 **Version 2** (required for new records):
+
+```
+{ v: 2, namespace, alias, pub, qpub, epub, kpub,
+  keys: { kdf: 'argon2id', m, t, p, salt, iv, data },
+  created, updated, seq, sig }
+```
+
+| Field | What |
+| --- | --- |
+| `namespace`, `alias` | §1; `alias` trimmed |
+| `pub`, `qpub`, `epub`, `kpub` | the account's public keys (UnSea §2.1); `pub` is its identity; `epub` may be null |
+| `keys` | the account's secret keys, sealed with its password (§3) |
+| `created`, `updated` | milliseconds since the epoch |
+| `seq` | 1 for the first record, one more for each update (a safe integer) |
+| `sig` | hybrid signature (UnSea §3.3) by the account's own pair over the signed text (§2.3) |
+
+2.2 A whole record, as JSON, MUST NOT exceed 16 KiB (`MAX_RECORD_BYTES`).
+
+2.3 **Signed text.** The signature covers exactly the JSON (as `JSON.stringify` writes it, no spaces)
+of this array, in this order:
+
+```
+['pigeonidp-account', v, namespace, aliasKey(alias), alias, pub, qpub, epub, kpub,
+ [keys.kdf, keys.m, keys.t, keys.p, keys.salt, keys.iv, keys.data],
+ created, updated, seq]
+```
+
+Every field but `sig` is covered, so nothing in a record can change without its signature failing.
+*Vectors:* `account.signedText`.
+
+2.4 **Version 1** (read only, §0.3): `{ v: 1, namespace, alias, pub, epub, keys: { salt, iv, data },
+created, updated, seq, sig }`. `sig` is a plain ECDSA signature (UnSea §3.2) by `pub` over
+`['pigeonidp-account', v, namespace, aliasKey(alias), alias, pub, epub, [keys.salt, keys.iv, keys.data],
+created, updated, seq]`. *Vectors:* `legacy`.
+
+## 3. Keys at rest
+
+3.1 No server, relay or peer other than the account's own device ever sees its password or a private
+key in the clear. Keys MUST be sealed on the device before the record leaves it.
+
+3.2 **Version 2:** `keys` is UnSea's password record (UnSea §5.1) without its `encrypted` and `v` fields.
+It seals `{ pub, priv, epub, epriv, qpriv, kpriv }`: the private keys and the post-quantum seeds.
+The post-quantum public keys are rebuilt from the seeds.
+
+3.3 **Version 1:** `keys` is AES-256-GCM of the JSON key pair, under a key from PBKDF2-HMAC-SHA256 of
+the password (100,000 iterations, 16-byte salt), with a 12-byte IV, all in standard base64.
+
+3.4 **Opening** a record with its password MUST check that the keys inside match the record's public
+keys (`pub`, and for version 2 `qpub` and `kpub`), and MUST fail otherwise. A wrong password MUST fail,
+never return other keys.
+
+## 4. Where accounts are kept
+
+Accounts live on PeerPigeon's storage servers (PigeonFS), never on relays.
+
+4.1 **The claim.** The room `pigeonidp/accounts` holds one write-once (`frozen`) record per name, at key
+`name/<namespace>/<aliasKey>`, with value `{ v: 1, record }`, the account's first record. Storage
+servers and peers MUST keep a write-once record as first written. A claim proves itself: anyone
+holding a valid record MAY claim its name for it, which is how accounts move from elsewhere.
+*Vectors:* `account.nameKey`.
+
+4.2 **Changes** (a new password, the move to post-quantum keys) go in the account's own room,
+`pigeonidp/account/<namespace>`, owned by the account's `pub`, so only that key can write there. The
+record is at key `record`, in the `public` space. An update keeps `namespace`, `alias`, `pub` and
+`created`, raises `seq` by one, sets `updated` later than before, and is always version 2 (§0.2).
+
+4.3 **Which record is current** (`compareAccountRecords(existing, incoming)`, both already verified):
+- nothing yet: **accept**;
+- a different `pub`: **taken** (the name is another key's);
+- `existing` is version 2 and `incoming` is version 1 or has another `qpub`: **taken** (no downgrade, no
+  other post-quantum key);
+- otherwise **accept** if `incoming.seq > existing.seq`, else **stale**.
+
+4.4 **Finding an account** (`find(namespace, alias)`): read the claim. If it is valid and its namespace
+and name key match what was asked, read the account's own room. Its record counts only if it is valid,
+matches the namespace and name, and is **accept** against the claim (§4.3). Otherwise the claim is the
+current record. Upgrading a version 1 account (`upgradeAccountRecord`): open it, add post-quantum keys
+to its pair (`pub` unchanged), and publish the version 2 record signed with both.
+
+## 5. Checking a record
+
+5.1 Before trusting a name, a verifier MUST check all of the following (`verifyAccountRecord`), and
+treat a record that fails any of them as absent:
+- it is an object, at most 16 KiB as JSON (§2.2);
+- `v` is 1 or 2;
+- the name and namespace are valid (§1.3);
+- `pub` and `sig` are non-empty strings;
+- `keys.salt`, `keys.iv` and `keys.data` are strings;
+- `seq` is a safe integer of at least 1;
+- `created` and `updated` are finite numbers;
+- for version 2: `qpub` and `kpub` are strings, `keys.kdf` is `argon2id`, and `sig` is a hybrid
+  signature that verifies with `{ pub, qpub }` (UnSea §3.4: a classic-only signature MUST NOT pass);
+- for version 1: `sig` is an ECDSA signature that verifies with `pub`.
+
+5.2 A verifier MUST also check that the record's namespace and name key are the ones it looked up (a
+valid record for another name proves nothing about this one).
+
+5.3 Each check in §5.1 has a test with a record that fails it. *Vectors:* the tests change each signed
+field of `account.record`, strip its post-quantum half, and relabel it as version 1; every one MUST fail.
+
+## 6. Proving who you are to an app
+
+*Note:* apps prove that a message or action came from an account by signing it with the account's
+pair, and the receiver verifies that signature against the account's current record (§4.4). Loft also
+vouches for an app's own key on an account's behalf. These are specified where they are made (each
+app's spec, and Loft's) until a shared form is settled here.
+
+## 7. SAML
+
+*Note:* the SAML identity provider (`saml.js`) is described in `SAML.md`. It becomes a chapter of this
+spec when it is next changed.
+
+## 8. Test vectors
+
+`spec/vectors.json`, made by `scripts/make-vectors.mjs` and checked by `test/vectors.test.js`, with and
+without WebCrypto:
+- `account`: a version 2 record, its exact signed text and its name key;
+- `update`: the next record of the same account (a new password);
+- `legacy`: a version 1 record and its signed text.
+
+Records are signed with a randomized hybrid signature and sealed with a random salt, so the vectors are
+checked by verifying, opening and comparing them, and by the exact signed text. A vector MUST NOT be
+changed or removed; a format change adds vectors.
