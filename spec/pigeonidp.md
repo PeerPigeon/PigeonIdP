@@ -1,6 +1,6 @@
 # PigeonIdP specification
 
-**Revision:** 1 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`)
+**Revision:** 2 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`)
 **Status:** normative for PigeonIdP and for every app or server that reads, checks or stores accounts
 **Vectors:** [`vectors.json`](vectors.json), checked by `test/vectors.test.js`
 **Builds on:** UnSea (`unsea/spec/unsea.md`): key pairs (§2), hybrid signatures (§3.3), password
@@ -11,6 +11,8 @@ not normative.
 
 ## Changelog
 
+- **Revision 2:** §4.5, kept means on a storage server: the account store reads and writes only through
+  rooms linked to one, and refuses (`no-servers`) rather than calling an account kept in one page alone.
 - **Revision 1:** first written. Post-quantum accounts are required for everything new (§0).
 
 ---
@@ -124,6 +126,15 @@ and name key match what was asked, read the account's own room. Its record count
 matches the namespace and name, and is **accept** against the claim (§4.3). Otherwise the claim is the
 current record. Upgrading a version 1 account (`upgradeAccountRecord`): open it, add post-quantum keys
 to its pair (`pub` unchanged), and publish the version 2 record signed with both.
+
+4.5 **Kept means on a storage server.** The account store (`createAccountStore`) MUST read and write
+claims and account rooms only through rooms linked to at least one storage server. When the storage it is
+given reports how many servers a room is linked to (`serverCount()`), the store MUST wait for one (up to
+`linkMs`, 30 s by default) and, if none links, MUST fail with an error whose `code` is `no-servers`. It
+MUST NOT return `'ok'` from `publish`, nor a record from `find`, read from a room with no linked server.
+*Note:* PeerPigeon writes a record into the page first and sends it to the servers only while a link is
+up; read back at once, it is the page's own copy. Accounts made that way were on no server, and every
+other app said there was no such account (Dec 12, 2026).
 
 ## 5. Checking a record
 

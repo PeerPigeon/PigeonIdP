@@ -32,8 +32,27 @@ export const nameKey = (namespace, alias) => `name/${namespace}/${aliasKey(alias
 
 const RECORD_KEY = 'record';
 
-export function createAccountStore({ open, timeoutMs = 5000 } = {}) {
-  if (typeof open !== 'function') throw new Error('createAccountStore needs open(room, options)');
+/** How long a room may take to link to a storage server before the store refuses it (§4.5). */
+export const LINK_MS = 30000;
+
+export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = LINK_MS } = {}) {
+  if (typeof openRoom !== 'function') throw new Error('createAccountStore needs open(room, options)');
+  // §4.5: only rooms linked to a storage server. A room opened before the page's link to the servers is
+  // up keeps what is written in that page alone, and reads its own copy back: an account "kept" there
+  // is on no server, and no other app or device finds it.
+  const open = async (room, options) => {
+    const storage = await openRoom(room, options);
+    if (typeof storage?.serverCount !== 'function') return storage;
+    const deadline = Date.now() + Math.max(0, Number(linkMs) || 0);
+    while (!(storage.serverCount() >= 1)) {
+      if (Date.now() >= deadline) {
+        await storage.close?.()?.catch?.(() => {});
+        throw Object.assign(new Error('No storage server could be reached, so no account was read or kept. Try again in a moment.'), { code: 'no-servers' });
+      }
+      await new Promise((resolve) => setTimeout(resolve, 250));
+    }
+    return storage;
+  };
   let names = null;
   const namesRoom = () => (names ??= Promise.resolve(open(ACCOUNTS_ROOM, {})).catch((error) => { names = null; throw error; }));
 

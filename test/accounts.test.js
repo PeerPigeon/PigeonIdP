@@ -82,3 +82,29 @@ test('a name nobody has is not found', async () => {
   const store = createAccountStore({ open: fakeServers().open });
   assert.equal(await store.find(NS, 'nobody'), null);
 });
+
+/** The same servers, seen through a room that is linked to `linked()` of them (PeerPigeon's serverCount()). */
+function withLink(servers, linked) {
+  return async (name, options) => Object.assign(await servers.open(name, options), { serverCount: () => linked() });
+}
+
+test('§4.5 with no storage server linked, nothing is called kept: publish fails no-servers and claims nothing', async () => {
+  const servers = fakeServers();
+  const store = createAccountStore({ open: withLink(servers, () => 0), linkMs: 300 });
+  const keys = await generateRandomPair();
+  const record = await createAccountRecord({ alias: 'dave', namespace: NS, keys, password: 'Correct-Horse-9' });
+  await assert.rejects(store.publish(record, keys), (error) => error.code === 'no-servers');
+  await assert.rejects(store.find(NS, 'dave'), (error) => error.code === 'no-servers');
+  assert.equal(servers.roomOf(ACCOUNTS_ROOM).size, 0);
+});
+
+test('§4.5 a room whose server links a moment later is waited for, then the account is kept and found', async () => {
+  const servers = fakeServers();
+  const opened = Date.now();
+  const store = createAccountStore({ open: withLink(servers, () => (Date.now() - opened > 400 ? 1 : 0)), linkMs: 5000 });
+  const keys = await generateRandomPair();
+  const record = await createAccountRecord({ alias: 'erin', namespace: NS, keys, password: 'Correct-Horse-9' });
+  assert.equal(await store.publish(record, keys), 'ok');
+  assert.ok(servers.roomOf(ACCOUNTS_ROOM).has(`frozen:${nameKey(NS, 'erin')}`));
+  assert.equal((await store.find(NS, 'erin')).pub, keys.pub);
+});
