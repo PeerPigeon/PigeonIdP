@@ -88,7 +88,7 @@ function withLink(servers, linked) {
   return async (name, options) => Object.assign(await servers.open(name, options), { serverCount: () => linked() });
 }
 
-test('§4.5 with no storage server linked, nothing is called kept: publish fails no-servers and claims nothing', async () => {
+test('§4.5, §4.6 with no storage server linked, nothing is called kept nor missing: publish and find fail no-servers', async () => {
   const servers = fakeServers();
   const store = createAccountStore({ open: withLink(servers, () => 0), linkMs: 300 });
   const keys = await generateRandomPair();
@@ -126,4 +126,14 @@ test('§4.5 a claim a linked server does not take is not kept: publish fails no-
   const keys = await generateRandomPair();
   const record = await createAccountRecord({ alias: 'frank', namespace: NS, keys, password: 'Correct-Horse-9' });
   await assert.rejects(store.publish(record, keys), (error) => error.code === 'no-servers');
+});
+
+test('§4.6 an account already in reach is found without a linked server', async () => {
+  const servers = fakeServers();
+  const keys = await generateRandomPair();
+  const record = await createAccountRecord({ alias: 'gina', namespace: NS, keys, password: 'Correct-Horse-9' });
+  assert.equal(await createAccountStore({ open: withLink(servers, () => 1) }).publish(record, keys), 'ok');
+  // Later, a page whose link to the servers is not up yet: the copy it can reach is enough to sign in.
+  const store = createAccountStore({ open: withLink(servers, () => 0), linkMs: 300 });
+  assert.equal((await store.find(NS, 'gina')).pub, keys.pub);
 });

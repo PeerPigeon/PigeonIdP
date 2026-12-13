@@ -37,22 +37,22 @@ export const LINK_MS = 30000;
 
 export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = LINK_MS } = {}) {
   if (typeof openRoom !== 'function') throw new Error('createAccountStore needs open(room, options)');
-  // §4.5: only rooms linked to a storage server. A room opened before the page's link to the servers is
-  // up keeps what is written in that page alone, and reads its own copy back: an account "kept" there
-  // is on no server, and no other app or device finds it.
-  const open = async (room, options) => {
-    const storage = await openRoom(room, options);
+  const open = openRoom;
+  // §4.5: what is kept goes through a room linked to a storage server. A room opened before the page's
+  // link to the servers is up keeps what is written in that page alone, and reads its own copy back: an
+  // account "kept" there is on no server, and no other app or device finds it. Waits up to linkMs.
+  const linked = async (storage) => {
     if (typeof storage?.serverCount !== 'function') return storage;
     const deadline = Date.now() + Math.max(0, Number(linkMs) || 0);
     while (!(storage.serverCount() >= 1)) {
       if (Date.now() >= deadline) {
-        await storage.close?.()?.catch?.(() => {});
-        throw Object.assign(new Error('No storage server could be reached, so no account was read or kept. Try again in a moment.'), { code: 'no-servers' });
+        throw Object.assign(new Error('No storage server could be reached. Try again in a moment.'), { code: 'no-servers' });
       }
       await new Promise((resolve) => setTimeout(resolve, 250));
     }
     return storage;
   };
+  const unlinked = (storage) => typeof storage?.serverCount === 'function' && !(storage.serverCount() >= 1);
   let names = null;
   const namesRoom = () => (names ??= Promise.resolve(open(ACCOUNTS_ROOM, {})).catch((error) => { names = null; throw error; }));
 
@@ -91,7 +91,15 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
     for (;;) {
       const claimed = await claimOf(namespace, alias);
       if (claimed) return latest(claimed);
-      if (Date.now() >= deadline) return null;
+      if (Date.now() >= deadline) {
+        // §4.6: "nobody has the name" only from a room linked to a server; without one, wait for a link,
+        // ask once more, and say no-servers if none comes, rather than call an account missing.
+        const room = await namesRoom();
+        if (!unlinked(room)) return null;
+        await linked(room);
+        const again = await claimOf(namespace, alias);
+        return again ? latest(again) : null;
+      }
       await new Promise((resolve) => setTimeout(resolve, 1000));
     }
   }
@@ -106,13 +114,20 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
     const { namespace, alias } = record;
     let claimed = await claimOf(namespace, alias);
     if (!claimed) {
-      // requireServers (PeerPigeon storage §14.2): a claim no linked server took is not kept; an older
-      // PeerPigeon ignores it and waits as before (waitForServers). Another refusal (the name is someone
-      // else's, frozen) is read from the claim below.
-      await (await namesRoom()).put('frozen', nameKey(namespace, alias), { v: 1, record }, { waitForServers: true, requireServers: true })
-        .catch((error) => { if (error?.code === 'no-servers') throw error; });
-      claimed = await claimOf(namespace, alias); // whoever was first
-      if (!claimed) throw new Error('the storage servers did not take the name');
+      // Read again once a server is linked: what this page could see alone is not the whole story (§4.5).
+      const names = await linked(await namesRoom());
+      claimed = await claimOf(namespace, alias);
+      if (!claimed) {
+        // requireServers (PeerPigeon storage §14.2): a claim no linked server took is not kept; an older
+        // PeerPigeon ignores it and waits as before (waitForServers). A server refuses a frozen slot that
+        // is someone else's too: the claim read below says which.
+        let refused = null;
+        await names.put('frozen', nameKey(namespace, alias), { v: 1, record }, { waitForServers: true, requireServers: true })
+          .catch((error) => { if (error?.code === 'no-servers') refused = error; });
+        claimed = await claimOf(namespace, alias); // whoever was first
+        if (refused && (!claimed || compareAccountRecords(claimed, record) !== 'taken')) throw refused;
+        if (!claimed) throw new Error('the storage servers did not take the name');
+      }
     }
     if (compareAccountRecords(claimed, record) === 'taken') return 'taken';
     if (claimed === record || JSON.stringify(claimed) === JSON.stringify(record) || !keys) return 'ok';
@@ -123,6 +138,7 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
     if (order === 'stale') return 'ok';
     const room = await open(accountRoom(namespace), { owner: record.pub, signingKeys: { pub: keys.pub, priv: keys.priv } });
     try {
+      await linked(room);
       await room.put('public', RECORD_KEY, record, { waitForServers: true, requireServers: true });
     } finally {
       await room.close?.().catch?.(() => {});

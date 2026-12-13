@@ -1,6 +1,6 @@
 # PigeonIdP specification
 
-**Revision:** 3 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`)
+**Revision:** 4 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`)
 **Status:** normative for PigeonIdP and for every app or server that reads, checks or stores accounts
 **Vectors:** [`vectors.json`](vectors.json), checked by `test/vectors.test.js`
 **Builds on:** UnSea (`unsea/spec/unsea.md`): key pairs (§2), hybrid signatures (§3.3), password
@@ -11,6 +11,10 @@ not normative.
 
 ## Changelog
 
+- **Revision 4:** §4.5 narrowed to what is kept, §4.6 added: reading an account needs no linked server
+  (a record is checked by its signatures, wherever it comes from); saying that nobody has a name does.
+  Revision 2 and 3 refused every read until a server linked, so an app whose page links slowly (the
+  Console inside Loft) could not sign anyone in.
 - **Revision 3:** §4.5, `publish` writes with PeerPigeon's `requireServers` and fails `no-servers` when a
   linked server refused the claim, not only when none was linked.
 - **Revision 2:** §4.5, kept means on a storage server: the account store reads and writes only through
@@ -129,16 +133,22 @@ matches the namespace and name, and is **accept** against the claim (§4.3). Oth
 current record. Upgrading a version 1 account (`upgradeAccountRecord`): open it, add post-quantum keys
 to its pair (`pub` unchanged), and publish the version 2 record signed with both.
 
-4.5 **Kept means on a storage server.** The account store (`createAccountStore`) MUST read and write
-claims and account rooms only through rooms linked to at least one storage server. When the storage it is
-given reports how many servers a room is linked to (`serverCount()`), the store MUST wait for one (up to
-`linkMs`, 30 s by default) and, if none links, MUST fail with an error whose `code` is `no-servers`. It
-MUST NOT return `'ok'` from `publish`, nor a record from `find`, read from a room with no linked server.
-`publish` MUST write with PeerPigeon's `requireServers` (storage spec §14.2) and MUST fail with
-`no-servers` when no linked server took the claim or the account's record.
+4.5 **Kept means on a storage server.** The account store (`createAccountStore`) MUST write claims and
+account records only through rooms linked to at least one storage server. When the storage it is given
+reports how many servers a room is linked to (`serverCount()`), `publish` MUST wait for one (up to
+`linkMs`, 30 s by default), MUST read the claim again once linked, and, if none links, MUST fail with an
+error whose `code` is `no-servers`. It MUST write with PeerPigeon's `requireServers` (storage spec §14.2)
+and MUST fail with `no-servers` when no linked server took the claim or the account's record, unless the
+claim read after shows the name is another key's (then `'taken'`). It MUST NOT return `'ok'` for a claim
+or record that is only in the page.
 *Note:* PeerPigeon writes a record into the page first and sends it to the servers only while a link is
 up; read back at once, it is the page's own copy. Accounts made that way were on no server, and every
 other app said there was no such account (Dec 12, 2026).
+
+4.6 **Reading, and saying nobody has a name.** `find` MAY return a record read from any copy: the page,
+peers or servers (§5 checks it). It MUST NOT return null (nobody has the name) from a room with no linked
+server: it MUST then wait for a link (up to `linkMs`), ask once more, and fail with `no-servers` if none
+links.
 
 ## 5. Checking a record
 
