@@ -108,3 +108,22 @@ test('§4.5 a room whose server links a moment later is waited for, then the acc
   assert.ok(servers.roomOf(ACCOUNTS_ROOM).has(`frozen:${nameKey(NS, 'erin')}`));
   assert.equal((await store.find(NS, 'erin')).pub, keys.pub);
 });
+
+test('§4.5 a claim a linked server does not take is not kept: publish fails no-servers', async () => {
+  const servers = fakeServers();
+  // A room linked to a server that takes nothing: PeerPigeon's requireServers rejects every write.
+  const refusing = async (name, options) => {
+    const room = await servers.open(name, options);
+    return Object.assign(Object.create(room), {
+      serverCount: () => 1,
+      put: async (space, key, value, opts) => {
+        if (opts?.requireServers) throw Object.assign(new Error('No storage server took the write'), { code: 'no-servers' });
+        return room.put(space, key, value, opts);
+      },
+    });
+  };
+  const store = createAccountStore({ open: refusing, linkMs: 300 });
+  const keys = await generateRandomPair();
+  const record = await createAccountRecord({ alias: 'frank', namespace: NS, keys, password: 'Correct-Horse-9' });
+  await assert.rejects(store.publish(record, keys), (error) => error.code === 'no-servers');
+});

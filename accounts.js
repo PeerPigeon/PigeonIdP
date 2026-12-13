@@ -106,7 +106,11 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
     const { namespace, alias } = record;
     let claimed = await claimOf(namespace, alias);
     if (!claimed) {
-      await (await namesRoom()).put('frozen', nameKey(namespace, alias), { v: 1, record }, { waitForServers: true }).catch(() => {});
+      // requireServers (PeerPigeon storage §14.2): a claim no linked server took is not kept; an older
+      // PeerPigeon ignores it and waits as before (waitForServers). Another refusal (the name is someone
+      // else's, frozen) is read from the claim below.
+      await (await namesRoom()).put('frozen', nameKey(namespace, alias), { v: 1, record }, { waitForServers: true, requireServers: true })
+        .catch((error) => { if (error?.code === 'no-servers') throw error; });
       claimed = await claimOf(namespace, alias); // whoever was first
       if (!claimed) throw new Error('the storage servers did not take the name');
     }
@@ -119,7 +123,7 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
     if (order === 'stale') return 'ok';
     const room = await open(accountRoom(namespace), { owner: record.pub, signingKeys: { pub: keys.pub, priv: keys.priv } });
     try {
-      await room.put('public', RECORD_KEY, record, { waitForServers: true });
+      await room.put('public', RECORD_KEY, record, { waitForServers: true, requireServers: true });
     } finally {
       await room.close?.().catch?.(() => {});
     }
