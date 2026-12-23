@@ -139,6 +139,30 @@ computer that breaks P-256 cannot forge or take over such an account.
   same `qpub` replace it, so it can be neither downgraded nor handed to another
   post-quantum key.
 
+## Notification settings
+
+Which of an account's apps may notify it, and how, kept once for every app and device (spec chapter 9).
+The Notifications app (notify.peer.ooo) changes them; every app reads them before it shows anything.
+
+```js
+import { createNotifySettings, showNotification } from 'pigeonidp/notify';
+
+const settings = createNotifySettings({
+  open: (room, options) => node.openStorage(room, options), // a PeerPigeon storage room
+  pub: account.pub,
+  keys, // the account's pair, to add this app to the list (optional for reading)
+});
+await settings.addApp({ id: 'jot', name: 'Jot', icon: 'https://jot.ooo/icon-192.png' });
+
+// Before every notification: nothing if the app is off or do not disturb is on; otherwise a banner,
+// with or without its sound, or the sound alone.
+await showNotification({ settings: await settings.get(), app: 'jot', title: 'New card', body: 'Plans' });
+settings.onChange((s) => { /* a change made on another device, as it arrives */ });
+```
+
+The record holds switches and times only (`{ v: 1, apps: { <id>: { on, banner, sound } }, dnd: { until,
+schedule, zone }, updated }`), never what a notification says.
+
 ## SAML 2.0 Identity Provider
 
 PigeonIdP includes full SAML 2.0 support for enterprise Single Sign-On integration.

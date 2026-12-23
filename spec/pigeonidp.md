@@ -1,6 +1,6 @@
 # PigeonIdP specification
 
-**Revision:** 4 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`)
+**Revision:** 5 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`)
 **Status:** normative for PigeonIdP and for every app or server that reads, checks or stores accounts
 **Vectors:** [`vectors.json`](vectors.json), checked by `test/vectors.test.js`
 **Builds on:** UnSea (`unsea/spec/unsea.md`): key pairs (§2), hybrid signatures (§3.3), password
@@ -11,6 +11,10 @@ not normative.
 
 ## Changelog
 
+- **Revision 5:** chapter 9 added: an account's notification settings (each app on or off, banner,
+  sound; do not disturb), one record every app and device reads, and the one rule that decides whether
+  and how a notification shows. Asked for by the maintainer on Dec 23, 2026, for the Notifications app
+  (notify.peer.ooo) and PigeonOS.
 - **Revision 4:** §4.5 narrowed to what is kept, §4.6 added: reading an account needs no linked server
   (a record is checked by its signatures, wherever it comes from); saying that nobody has a name does.
   Revision 2 and 3 refused every read until a server linked, so an app whose page links slowly (the
@@ -194,3 +198,49 @@ without WebCrypto:
 Records are signed with a randomized hybrid signature and sealed with a random salt, so the vectors are
 checked by verifying, opening and comparing them, and by the exact signed text. A vector MUST NOT be
 changed or removed; a format change adds vectors.
+
+## 9. Notification settings
+
+*Note:* an account decides, in one place, which of its apps may notify it and how: the Notifications app
+(notify.peer.ooo) writes the settings, and every app reads them before it shows anything, on every
+device. Decided by the maintainer (Dec 23, 2026): the settings hold only switches and times, never what a
+notification says, and are not sealed, so the storage servers can hold back pushes for an app that is
+off or during do not disturb.
+
+9.1 **Where.** The settings are the record at key `settings`, in the `public` space of the room
+`pigeonidp/notify`, owned by the account's `pub` (an owned room: only that key writes there). They MUST be
+written only with the account's keys.
+
+9.2 **The record.** `{ v: 1, apps, dnd, updated }`, at most 16 KiB as JSON:
+- `apps`: an object whose keys are app ids (1 to 64 of `a-z 0-9 . _ -`). Each value is
+  `{ on, banner, sound, name?, icon? }`: `on`, `banner` and `sound` are booleans; `name` a string of at
+  most 64 characters; `icon` an `https:` URL of at most 512 characters.
+- `dnd`: `{ until, schedule, zone }`: `until` a time (ms since 1970) or null; `schedule` null or
+  `{ from, to, days? }` with `from` and `to` as `HH:MM` (24-hour) and `days` a list of weekdays (0 Sunday
+  to 6 Saturday); `zone` an IANA time zone name.
+- `updated`: a time (ms), raised by every write.
+
+A reader MUST treat a record that breaks any of these as absent (§9.3's defaults), and of two valid
+records MUST keep the one with the later `updated`.
+
+9.3 **Defaults.** With no record, or an app missing from `apps`, the app is `{ on: true, banner: true,
+sound: true }`, and do not disturb is off.
+
+9.4 **Deciding** (`decideNotification(settings, appId, now)`) gives `{ show, banner, sound }`:
+- the app is off: nothing (`show` false);
+- `dnd.until` is later than `now`: nothing;
+- `dnd.schedule` covers `now` in `dnd.zone`: nothing. A schedule covers the minutes from `from` up to
+  (not including) `to`; when `to` is earlier than `from` it runs past midnight. With `days`, only a
+  stretch that starts on one of those days counts. `from` equal to `to` covers nothing;
+- otherwise it shows, with the app's `banner` and `sound`. With `banner` and `sound` both false it MUST
+  NOT show anything (`show` false).
+
+An app MUST decide this way before every notification it shows or asks a push for.
+
+9.5 **An app adds itself.** An app that may notify MAY add its own entry, with the defaults of §9.3 and its
+`name` and `icon`, when `apps` has none for its id. It MUST NOT change the switches of an entry that is
+there.
+
+9.6 **Changes arrive by themselves.** An app MUST watch the settings record and use a change as soon as it
+arrives (no polling).
+

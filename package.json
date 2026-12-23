@@ -5,7 +5,7 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "test": "node --test test/records.test.js test/accounts.test.js test/vectors.test.js && node test/test.js",
+    "test": "node --test test/records.test.js test/accounts.test.js test/vectors.test.js test/notify.test.js && node test/test.js",
     "start": "node server.js",
     "test:no-webcrypto": "node --import ./test/without-webcrypto.mjs --test test/records.test.js test/vectors.test.js",
     "vectors": "node scripts/make-vectors.mjs"
@@ -35,7 +35,8 @@
     "./records": "./records.js",
     "./accounts": "./accounts.js",
     "./saml": "./saml.js",
-    "./package.json": "./package.json"
+    "./package.json": "./package.json",
+    "./notify": "./notify.js"
   },
   "files": [
     "index.js",
@@ -44,7 +45,8 @@
     "saml.js",
     "server.js",
     "README.md",
-    "LICENSE"
+    "LICENSE",
+    "notify.js"
   ],
   "peerDependencies": {
     "cors": "^2.8.5",
