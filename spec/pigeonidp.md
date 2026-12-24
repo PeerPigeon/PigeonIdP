@@ -1,6 +1,6 @@
 # PigeonIdP specification
 
-**Revision:** 5 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`)
+**Revision:** 6 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`; chapter 10, `passkeys.js`, to be built)
 **Status:** normative for PigeonIdP and for every app or server that reads, checks or stores accounts
 **Vectors:** [`vectors.json`](vectors.json), checked by `test/vectors.test.js`
 **Builds on:** UnSea (`unsea/spec/unsea.md`): key pairs (§2), hybrid signatures (§3.3), password
@@ -11,6 +11,12 @@ not normative.
 
 ## Changelog
 
+- **Revision 6:** chapter 10 added: passkeys. An account's keys sealed once more per passkey, with the
+  passkey's PRF secret, in a separate signed record beside the account record, so a person signs in with
+  a passkey (on the same device, or by QR code from a phone) and no password. Additive: the account
+  record (chapter 2) is unchanged, and an app that doesn't know chapter 10 reads accounts as before.
+  Asked for by the maintainer on Dec 24, 2026, for PigeonOS's QR login: the relying party is the
+  organization's domain (peer.ooo first), the sign-in page id.peer.ooo.
 - **Revision 5:** chapter 9 added: an account's notification settings (each app on or off, banner,
   sound; do not disturb), one record every app and device reads, and the one rule that decides whether
   and how a notification shows. Asked for by the maintainer on Dec 23, 2026, for the Notifications app
@@ -243,4 +249,109 @@ there.
 
 9.6 **Changes arrive by themselves.** An app MUST watch the settings record and use a change as soon as it
 arrives (no polling).
+
+## 10. Passkeys
+
+*Note:* a passkey gives a page a 32-byte secret that only that passkey produces, for a salt the page
+chooses (WebAuthn's `prf` extension). Sealing the account's keys with that secret lets a person sign in
+with the passkey alone: on a device where it is kept, or by scanning a QR code with the phone that keeps
+it (the browser's own cross-device flow, over Bluetooth). No server checks anything: as with a password,
+the sealed keys are public, and only the passkey opens them. A passkey belongs to one domain, its
+relying party: the organization's domain (peer.ooo is the first), where the sign-in page is
+(id.peer.ooo). Decided by the maintainer, Dec 24, 2026.
+
+10.1 **Where.** An account's passkeys are the record at key `passkeys`, in the `public` space of the
+account's own room `pigeonidp/account/<namespace>` (§4.2), owned by the account's `pub`. It MUST be
+written only with the account's keys. The account record (§2) does not change.
+
+10.2 **The record.**
+
+```
+{ v: 1, namespace, alias, pub, rp,
+  copies: [ { id, salt, iv, data, created, label } ],
+  updated, seq, sig }
+```
+
+| Field | What |
+| --- | --- |
+| `namespace`, `alias`, `pub` | the account's (§1, §2.1); `alias` as in its record |
+| `rp` | the relying party ID the passkeys belong to, a domain name (for example `peer.ooo`) |
+| `copies` | one entry per passkey, at most 32 |
+| `copies[].id` | the passkey's credential ID, base64url without padding, at most 1,366 characters (1,023 bytes) |
+| `copies[].salt` | the PRF salt for this passkey: 32 random bytes, base64url without padding |
+| `copies[].iv` | 12 random bytes, base64url without padding |
+| `copies[].data` | the sealed keys (§10.4), base64url without padding |
+| `copies[].created` | milliseconds since the epoch |
+| `copies[].label` | a name for the passkey that its owner gave it ("Dan's iPhone"), at most 64 characters |
+| `updated` | milliseconds since the epoch |
+| `seq` | 1 for the first record, one more for each change (a safe integer) |
+| `sig` | hybrid signature (UnSea §3.3) by the account's pair over the signed text (§10.3) |
+
+The record, as JSON, MUST NOT exceed 64 KiB. Two copies MUST NOT have the same `id`.
+
+10.3 **Signed text.** The signature covers exactly the JSON (as `JSON.stringify` writes it, no spaces)
+of this array, in this order:
+
+```
+['pigeonidp-passkeys', v, namespace, aliasKey(alias), alias, pub, rp,
+ [[id, salt, iv, data, created, label], ...],
+ updated, seq]
+```
+
+with the copies in the record's order.
+
+10.4 **Sealing.** For a passkey with credential ID `id` and PRF salt `salt`, the passkey's PRF output
+for `salt` (32 bytes, WebAuthn `prf.results.first`) is the secret. The sealing key is HKDF-SHA256 of
+the secret, with salt the UTF-8 of `pigeonidp-passkey-v1` and info the UTF-8 of
+`<rp>|<namespace>|<aliasKey>|<pub>|<id>`, 32 bytes long, used as an AES-256-GCM key. The plaintext is
+the UTF-8 JSON of the same object a version 2 account seals (§3.2): `{ pub, priv, epub, epriv, qpriv,
+kpriv }`. `iv` is 12 random bytes, new for every sealing; `data` is the ciphertext with its 16-byte tag.
+The secret and the sealing key MUST NOT leave the device.
+
+10.5 **Checking a passkeys record.** A verifier MUST check all of the following, with the account's
+current record (§4.4) in hand, and treat a passkeys record that fails any of them as absent:
+- it is an object, at most 64 KiB as JSON;
+- `v` is 1;
+- `namespace` and the name key of `alias` are those of the account record, and `pub` is its `pub`;
+- `rp` is a domain name: 1 to 253 characters of `a-z 0-9 . -`, no leading or trailing dot;
+- `copies` is a list of at most 32 entries, each with `id`, `salt`, `iv` and `data` as base64url without
+  padding of the lengths in §10.2, `created` a finite number, `label` a string of at most 64 characters,
+  and no two with the same `id`;
+- `seq` is a safe integer of at least 1, `updated` a finite number;
+- `sig` is a hybrid signature that verifies with the account record's `{ pub, qpub }` (a classic-only
+  signature MUST NOT pass). A passkeys record for a version 1 account MUST be refused.
+
+10.6 **Which passkeys record is current.** Of two valid records, the one with the higher `seq`. A writer
+MUST raise `seq` by one and set `updated` later than before.
+
+10.7 **Opening.** Opening a copy with its passkey's secret MUST check that the keys inside match the
+account record's `pub`, `qpub` and `kpub`, and MUST fail otherwise (as §3.4). A secret that doesn't
+open the copy MUST fail, never return other keys.
+
+10.8 **The user handle.** A passkey is made with WebAuthn `user.id` set to the 32 bytes of
+SHA-256 of the UTF-8 of `pigeonidp-user-v1|<namespace>|<aliasKey>`, `user.name` set to the account's
+name as written, and the `prf` extension asked for. So a sign-in that doesn't ask for a name first (the
+person picks a passkey on their phone) learns, from the returned `userHandle`, a hash it can check but
+not read. To turn it into a name, the room `pigeonidp/passkey-users` holds one write-once (`frozen`)
+record per handle, at key `user/<hex of the handle>`, with value `{ v: 1, namespace, alias }`. Anyone
+MAY write it; a reader MUST check that the handle computed from its `namespace` and `alias` is the key's
+handle, and MUST treat it as absent otherwise. (Write-once and checkable, so the first writer can only
+ever have written the right name.)
+
+10.9 **Signing in with a passkey.**
+1. Find the account (§4.4) and its current passkeys record (§10.5, §10.6). With no name given: ask with
+   an empty `allowCredentials`, read the name from the returned `userHandle` (§10.8), then find the
+   account.
+2. Ask the browser for the passkey with `rpId` the record's `rp` and the `prf` extension, giving each
+   copy's salt for its own credential (`evalByCredential`).
+3. Open the copy whose `id` is the returned credential's (§10.7). A credential the record doesn't list
+   MUST fail.
+
+10.10 **Adding and removing a passkey.** Only a device holding the account's keys (signed in) adds or
+removes one: it makes the passkey (§10.8), gets its PRF secret for a new salt, seals the keys (§10.4),
+and writes the next passkeys record with the copy added or taken out. Removing a copy means a removed
+passkey can't open newer records; whoever used it before already had the keys.
+
+10.11 **The password stays.** An account record keeps its password copy (§3). A passkey is one more way
+in, not a replacement; with no passkey, or a browser without PRF, the password signs in as before.
 
