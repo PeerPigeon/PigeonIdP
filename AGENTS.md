@@ -11,7 +11,7 @@ know a signature came from that account. Also a SAML identity provider for outsi
 encryption). Chapters: 0 post-quantum is required, 1 names, 2 account records (and the exact signed
 text), 3 keys at rest, 4 where accounts are kept (claims, the account's room, which record is current),
 5 checking a record, 6 proving who you are to an app (to settle), 7 SAML (to bring in), 8 test vectors,
-9 notification settings (`notify.js`: one record per account, read by every app before it notifies), 10 passkeys (`passkeys.js`, to be built: the keys sealed once more per passkey with its PRF secret).
+9 notification settings (`notify.js`: one record per account, read by every app before it notifies), 10 passkeys (`passkeys.js`: the keys sealed once more per passkey with its PRF secret).
 
 ## Rules specific to PigeonIdP
 

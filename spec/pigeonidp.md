@@ -1,6 +1,6 @@
 # PigeonIdP specification
 
-**Revision:** 6 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`; chapter 10, `passkeys.js`, to be built)
+**Revision:** 6 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`; `passkeys.js`)
 **Status:** normative for PigeonIdP and for every app or server that reads, checks or stores accounts
 **Vectors:** [`vectors.json`](vectors.json), checked by `test/vectors.test.js`
 **Builds on:** UnSea (`unsea/spec/unsea.md`): key pairs (§2), hybrid signatures (§3.3), password
