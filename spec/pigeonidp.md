@@ -278,7 +278,7 @@ written only with the account's keys. The account record (§2) does not change.
 | `rp` | the relying party ID the passkeys belong to, a domain name (for example `peer.ooo`) |
 | `copies` | one entry per passkey, at most 32 |
 | `copies[].id` | the passkey's credential ID, base64url without padding, at most 1,366 characters (1,023 bytes) |
-| `copies[].salt` | the PRF salt for this passkey: 32 random bytes, base64url without padding |
+| `copies[].salt` | the PRF salt for this passkey: 32 bytes, base64url without padding; SHOULD be the relying party's salt (§10.13) |
 | `copies[].iv` | 12 random bytes, base64url without padding |
 | `copies[].data` | the sealed keys (§10.4), base64url without padding |
 | `copies[].created` | milliseconds since the epoch |
@@ -361,4 +361,10 @@ no linked server took MUST fail with `no-servers`. A writer MUST NOT replace a p
 whose `seq` is not higher. Whenever an account's passkeys record is written, its handle record (§10.8)
 MUST be written too unless it is already there. A reader keeps only a passkeys record that passes
 §10.5 against the account's current record (§4.4), and only a handle record that passes §10.8.
+
+10.13 **One prompt without a name.** The relying party's salt is SHA-256 of the UTF-8 of
+`pigeonidp-prf-v1|<rp>`. A passkey made for an account SHOULD use it as its copy's `salt`. A sign-in
+without a name then asks once, with that salt for any passkey (`prf.eval`), and gets both the user
+handle and the secret in one answer. The salt is not secret: each passkey's secret for it is its own.
+A copy with another salt still opens by §10.9 (with its own salt, after the name is known).
 

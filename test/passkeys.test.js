@@ -7,7 +7,7 @@ import { createAccountRecord, updateAccountRecord } from '../records.js';
 import {
   addPasskey, removePasskey, openWithPasskey, verifyPasskeysRecord, currentPasskeys, passkeysSignedText,
   userHandle, passkeyUserRecord, checkPasskeyUser, newPasskeySalt, b64url, unb64url,
-  createPasskey, getPasskeySecret, MAX_PASSKEYS,
+  createPasskey, getPasskeySecret, MAX_PASSKEYS, rpSalt,
 } from '../passkeys.js';
 
 const NS = 'pigeon-chess';
@@ -217,7 +217,7 @@ function fakeAuthenticator({ prfAtCreate = true } = {}) {
       const id = allowed[0] ?? [...passkeys.keys()].find((k) => passkeys.get(k).rp === publicKey.rpId);
       const pk = passkeys.get(id);
       if (!pk || pk.rp !== publicKey.rpId) throw new Error('NotAllowedError');
-      const salt = publicKey.extensions?.prf?.evalByCredential?.[id]?.first;
+      const salt = publicKey.extensions?.prf?.evalByCredential?.[id]?.first ?? publicKey.extensions?.prf?.eval?.first;
       const first = salt ? await prf(pk.key, salt) : undefined;
       return {
         rawId: unb64url(id).buffer,
@@ -247,11 +247,13 @@ test('§10.8 §10.9 make a passkey, then sign in with it, with and without a nam
   assert.equal(ask.rpId, RP);
   assert.deepEqual(new Uint8Array(ask.extensions.prf.evalByCredential[made.id].first), unb64url(made.salt));
 
-  // Without a name: no secret yet, but the handle names the account; then ask again with its copies.
+  // §10.13 Without a name: one prompt gives the handle and, with the relying party's salt, the secret.
   const blind = await getPasskeySecret({ rp: RP, credentials: auth });
-  assert.equal(blind.secret, null);
   const { value } = await passkeyUserRecord(NS, 'Dan');
   assert.deepEqual(await checkPasskeyUser(blind.userHandle, value), { namespace: NS, alias: 'Dan' });
+  assert.equal(made.salt, await rpSalt(RP), 'made with the relying party\'s salt');
+  assert.equal((await openWithPasskey(rec, a.record, blind.id, blind.secret)).pub, a.keys.pub);
+  assert.equal(auth.asked.filter((x) => x.get).length, 2, 'one prompt each time');
 });
 
 test('§10.9 a browser that gives the secret only on use still makes a usable passkey', async () => {
@@ -269,4 +271,10 @@ test('§10.9 a passkey with no PRF fails with no-prf', async () => {
     async get() { return { rawId: new Uint8Array(8).buffer, response: {}, getClientExtensionResults: () => ({}) }; },
   };
   await assert.rejects(createPasskey({ rp: RP, namespace: NS, alias: 'Dan', credentials: auth }), (e) => e.code === 'no-prf');
+});
+
+test('§10.13 the relying party\'s salt is SHA-256 of pigeonidp-prf-v1|<rp>', async () => {
+  const want = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode('pigeonidp-prf-v1|peer.ooo'))));
+  assert.equal(await rpSalt('peer.ooo'), want);
+  assert.notEqual(await rpSalt('other.example'), want);
 });

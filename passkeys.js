@@ -107,8 +107,13 @@ export async function sealWithPasskey(keys, secret, context) {
   return { iv: b64url(iv), data: b64url(data) };
 }
 
-/** A new PRF salt for a passkey: 32 random bytes, base64url (§10.2). */
+/** A new random PRF salt for a passkey: 32 bytes, base64url (§10.2). */
 export const newPasskeySalt = () => b64url(crypto.getRandomValues(new Uint8Array(32)));
+
+/** The relying party's salt (§10.13): SHA-256 of `pigeonidp-prf-v1|<rp>`, base64url. */
+export async function rpSalt(rp) {
+  return b64url(new Uint8Array(await getSubtle().digest('SHA-256', encoder.encode(`pigeonidp-prf-v1|${rp}`))));
+}
 
 /** Check a passkeys record against the account's current record (§10.5). */
 export async function verifyPasskeysRecord(record, account) {
@@ -189,7 +194,8 @@ export async function openWithPasskey(record, account, id, secret) {
  * Make a passkey for an account, in a browser, and get its secret for a new salt. Returns
  * `{ id, salt, secret }`, or throws with `.code` 'no-prf' when the passkey gives no secret.
  */
-export async function createPasskey({ rp, rpName = rp, namespace, alias, salt = newPasskeySalt(), credentials = globalThis.navigator?.credentials } = {}) {
+export async function createPasskey({ rp, rpName = rp, namespace, alias, salt = null, credentials = globalThis.navigator?.credentials } = {}) {
+  salt ??= await rpSalt(rp); // §10.13
   const saltBytes = unb64url(salt);
   const created = await credentials.create({
     publicKey: {
@@ -211,8 +217,8 @@ export async function createPasskey({ rp, rpName = rp, namespace, alias, salt = 
 
 /**
  * Use a passkey: `copies` from the account's passkeys record (none, to let the person pick any of
- * the site's passkeys). Returns `{ id, secret, userHandle }`; `secret` is null when no salt was known for
- * the passkey used (a sign-in without a name: look the name up from `userHandle`, then ask again).
+ * the site's passkeys, with the relying party's salt, §10.13). Returns `{ id, secret, userHandle }`; `secret`
+ * is for the copy's salt (or the relying party's), null when the passkey gave none.
  */
 export async function getPasskeySecret({ rp, copies = [], mediation, credentials = globalThis.navigator?.credentials } = {}) {
   const evalByCredential = Object.fromEntries(copies.map((c) => [c.id, { first: unb64url(c.salt) }]));
@@ -223,7 +229,8 @@ export async function getPasskeySecret({ rp, copies = [], mediation, credentials
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       allowCredentials: copies.map((c) => ({ type: 'public-key', id: unb64url(c.id) })),
       userVerification: 'required',
-      extensions: copies.length ? { prf: { evalByCredential } } : {},
+      // §10.13: with no copies (no name yet), the relying party's salt for whichever passkey is picked.
+      extensions: { prf: copies.length ? { evalByCredential } : { eval: { first: unb64url(await rpSalt(rp)) } } },
     },
   });
   const first = got.getClientExtensionResults?.()?.prf?.results?.first;
