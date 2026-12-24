@@ -355,3 +355,10 @@ passkey can't open newer records; whoever used it before already had the keys.
 10.11 **The password stays.** An account record keeps its password copy (§3). A passkey is one more way
 in, not a replacement; with no passkey, or a browser without PRF, the password signs in as before.
 
+10.12 **Kept means on a storage server**, as §4.5. The passkeys record and the handle record MUST be
+written only through rooms linked to a storage server, with PeerPigeon's `requireServers`, and a write
+no linked server took MUST fail with `no-servers`. A writer MUST NOT replace a passkeys record with one
+whose `seq` is not higher. Whenever an account's passkeys record is written, its handle record (§10.8)
+MUST be written too unless it is already there. A reader keeps only a passkeys record that passes
+§10.5 against the account's current record (§4.4), and only a handle record that passes §10.8.
+

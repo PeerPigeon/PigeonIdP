@@ -23,6 +23,7 @@
  * (PeerPigeonNode.openStorage does).
  */
 import { aliasKey, compareAccountRecords, verifyAccountRecord } from './records.js';
+import { PASSKEYS_KEY, PASSKEY_USERS_ROOM, verifyPasskeysRecord, currentPasskeys, passkeyUserRecord, checkPasskeyUser } from './passkeys.js';
 
 /** The shared room that holds every name. */
 export const ACCOUNTS_ROOM = 'pigeonidp/accounts';
@@ -146,11 +147,72 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
     return 'ok';
   }
 
+  // ---- Passkeys (spec chapter 10, §10.12) ----
+
+  /** The account's current passkeys record (verified against `account`, its current record), or null. */
+  async function findPasskeys(account) {
+    let room = null;
+    try {
+      room = await open(accountRoom(account.namespace), { owner: account.pub, signingKeys: null });
+      const record = await read(room, 'public', PASSKEYS_KEY);
+      return record && (await verifyPasskeysRecord(record, account)) ? record : null;
+    } catch {
+      return null;
+    } finally {
+      await room?.close?.().catch?.(() => {});
+    }
+  }
+
+  /**
+   * Keep a passkeys record (made with addPasskey or removePasskey) in the account's room, with the
+   * account's keys. 'stale' when the room already has one with a seq as high. Also claims the
+   * handle -> name record (§10.8), so a sign-in without a name finds this account.
+   */
+  async function publishPasskeys(record, account, keys) {
+    if (!(await verifyPasskeysRecord(record, account))) throw new Error('not a valid passkeys record for this account');
+    if (keys?.pub !== account.pub || !keys.priv) throw new Error("the keys are not this account's");
+    const now = await findPasskeys(account);
+    if (now && currentPasskeys(now, record) === now && now.seq >= record.seq) return 'stale';
+    const room = await open(accountRoom(account.namespace), { owner: account.pub, signingKeys: { pub: keys.pub, priv: keys.priv } });
+    try {
+      await linked(room);
+      await room.put('public', PASSKEYS_KEY, record, { waitForServers: true, requireServers: true });
+    } finally {
+      await room.close?.().catch?.(() => {});
+    }
+    await claimPasskeyUser(account.namespace, account.alias);
+    return 'ok';
+  }
+
+  /** Write the handle -> name record (§10.8) unless it is there; anyone may, and only the right name fits. */
+  async function claimPasskeyUser(namespace, alias) {
+    const { key, value } = await passkeyUserRecord(namespace, alias);
+    const room = await linked(await usersRoom());
+    if (await read(room, 'frozen', key)) return 'ok';
+    await room.put('frozen', key, value, { waitForServers: true, requireServers: true }).catch((error) => {
+      if (error?.code === 'no-servers') throw error; // a frozen slot already taken is fine: it can only hold this name
+    });
+    return 'ok';
+  }
+
+  /** The account a passkey's user handle stands for: { namespace, alias }, or null (§10.8). */
+  async function findPasskeyUser(handle) {
+    const hex = handle instanceof Uint8Array ? [...handle].map((b) => b.toString(16).padStart(2, '0')).join('') : String(handle).toLowerCase();
+    const value = await read(await usersRoom(), 'frozen', `user/${hex}`);
+    return value ? checkPasskeyUser(hex, value) : null;
+  }
+
+  let users = null;
+  const usersRoom = () => (users ??= Promise.resolve(open(PASSKEY_USERS_ROOM, {})).catch((error) => { users = null; throw error; }));
+
   async function close() {
+    const usersOpen = await users?.catch(() => null);
+    users = null;
+    await usersOpen?.close?.().catch?.(() => {});
     const room = await names?.catch(() => null);
     names = null;
     await room?.close?.().catch?.(() => {});
   }
 
-  return { find, publish, close };
+  return { find, publish, findPasskeys, publishPasskeys, claimPasskeyUser, findPasskeyUser, close };
 }

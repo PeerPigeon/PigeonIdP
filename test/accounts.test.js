@@ -137,3 +137,79 @@ test('§4.6 an account already in reach is found without a linked server', async
   const store = createAccountStore({ open: withLink(servers, () => 0), linkMs: 300 });
   assert.equal((await store.find(NS, 'gina')).pub, keys.pub);
 });
+
+// ---- Passkeys in the store (spec §10.12) ----
+import { addPasskey, removePasskey, openWithPasskey, newPasskeySalt, userHandle, b64url, PASSKEY_USERS_ROOM } from '../passkeys.js';
+
+async function passkeyAccount(servers, alias = 'Dan') {
+  const store = createAccountStore({ open: servers.open });
+  const keys = await generateRandomPair();
+  const record = await createAccountRecord({ alias, namespace: NS, keys, password: 'Correct-Horse-9' });
+  await store.publish(record, keys);
+  const id = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const passkeys = await addPasskey(null, { account: record, keys, rp: 'peer.ooo', id, salt: newPasskeySalt(), secret, label: 'Phone', now: 10 });
+  return { store, keys, record, id, secret, passkeys };
+}
+
+test('§10.12 a passkeys record is kept in the account room and found from anywhere; it opens the account', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  assert.equal(await a.store.publishPasskeys(a.passkeys, a.record, a.keys), 'ok');
+  const other = createAccountStore({ open: servers.open });
+  const account = await other.find(NS, 'dan');
+  const found = await other.findPasskeys(account);
+  assert.equal(found.seq, 1);
+  assert.equal((await openWithPasskey(found, account, a.id, a.secret)).pub, a.keys.pub);
+});
+
+test('§10.12 publishing writes the handle record, and the handle finds the account', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  await a.store.publishPasskeys(a.passkeys, a.record, a.keys);
+  assert.ok([...servers.roomOf(PASSKEY_USERS_ROOM).keys()].some((k) => k.startsWith('frozen:user/')));
+  const other = createAccountStore({ open: servers.open });
+  assert.deepEqual(await other.findPasskeyUser(await userHandle(NS, 'Dan')), { namespace: NS, alias: 'Dan' });
+  assert.equal(await other.findPasskeyUser(new Uint8Array(32)), null);
+});
+
+test('§10.12 a handle record naming someone else is not believed', async () => {
+  const servers = fakeServers();
+  const store = createAccountStore({ open: servers.open });
+  const handle = await userHandle(NS, 'Dan');
+  const hex = [...handle].map((b) => b.toString(16).padStart(2, '0')).join('');
+  const room = await servers.open(PASSKEY_USERS_ROOM, {});
+  await room.put('frozen', `user/${hex}`, { v: 1, namespace: NS, alias: 'Mallory' });
+  assert.equal(await store.findPasskeyUser(handle), null);
+});
+
+test('§10.12 an older or equal passkeys record does not replace a newer one', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  await a.store.publishPasskeys(a.passkeys, a.record, a.keys);
+  const second = await addPasskey(a.passkeys, { account: a.record, keys: a.keys, rp: 'peer.ooo', id: b64url(crypto.getRandomValues(new Uint8Array(16))), salt: newPasskeySalt(), secret: crypto.getRandomValues(new Uint8Array(32)), label: 'Laptop', now: 20 });
+  assert.equal(await a.store.publishPasskeys(second, a.record, a.keys), 'ok');
+  assert.equal(await a.store.publishPasskeys(a.passkeys, a.record, a.keys), 'stale');
+  assert.equal((await a.store.findPasskeys(a.record)).seq, 2);
+  const third = await removePasskey(second, { account: a.record, keys: a.keys, id: a.id, now: 30 });
+  assert.equal(await a.store.publishPasskeys(third, a.record, a.keys), 'ok');
+  assert.deepEqual((await a.store.findPasskeys(a.record)).copies.map((c) => c.label), ['Laptop']);
+});
+
+test('§10.12 only the account writes its passkeys; a forged record in the room is ignored', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  const b = await generateRandomPair();
+  await assert.rejects(a.store.publishPasskeys(a.passkeys, a.record, b), /not this account/);
+  // Someone with the room's data (not the owner's key) put a record there by other means: it doesn't verify.
+  servers.roomOf(accountRoom(NS), a.keys.pub).set('public:passkeys', { ...a.passkeys, rp: 'evil.example' });
+  assert.equal(await a.store.findPasskeys(a.record), null);
+});
+
+test('§10.12 a store whose room never links fails no-servers instead of keeping passkeys in the page', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  const unlinkedOpen = async (name, options) => ({ ...(await servers.open(name, options)), serverCount: () => 0 });
+  const store = createAccountStore({ open: unlinkedOpen, linkMs: 300 });
+  await assert.rejects(store.publishPasskeys(a.passkeys, a.record, a.keys), (e) => e.code === 'no-servers');
+});
