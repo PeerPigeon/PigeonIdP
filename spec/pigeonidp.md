@@ -1,6 +1,6 @@
 # PigeonIdP specification
 
-**Revision:** 8 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`; `passkeys.js`)
+**Revision:** 9 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`; `passkeys.js`)
 **Status:** normative for PigeonIdP and for every app or server that reads, checks or stores accounts
 **Vectors:** [`vectors.json`](vectors.json), checked by `test/vectors.test.js`
 **Builds on:** UnSea (`unsea/spec/unsea.md`): key pairs (§2), hybrid signatures (§3.3), password
@@ -11,6 +11,9 @@ not normative.
 
 ## Changelog
 
+- **Revision 9:** §10.10, one account, as many passkeys as devices: each device may add its own, every copy
+  is kept beside the others (never replaces them, §10.12), and a copy's label names its device; a device
+  may exclude the kept passkeys when making one (Dec 25, 2026).
 - **Revision 8:** §10.12, an account's passkeys record is read only through a room linked to a storage
   server, by a reader and by a writer checking what it replaces. A device that added a passkey right after
   its page opened read no record, wrote one with only its own copy, and the account's other passkey stopped
@@ -359,7 +362,12 @@ if none links. A reader MAY keep asking for a while (`waitMs`) before saying it 
 
 10.10 **Adding and removing a passkey.** Only a device holding the account's keys (signed in) adds or
 removes one: it makes the passkey (§10.8), gets its PRF secret for a new salt, seals the keys (§10.4),
-and writes the next passkeys record with the copy added or taken out. Removing a copy means a removed
+and writes the next passkeys record with the copy added or taken out. An account has one set of keys and
+as many passkeys as its owner adds (rev 9): a device-specific passkey per device, or one synced across
+them, every copy kept beside the others (§10.12: a writer never replaces a newer record). A copy's `label`
+SHOULD name the device it was added on ("Dan's MacBook Pro", "iPhone"). A device MAY pass the kept copies'
+ids as `excludeCredentials` (`createPasskey({ exclude })`) when it wants no second passkey in a password
+manager that already holds one. Removing a copy means a removed
 passkey can't open newer records; whoever used it before already had the keys.
 
 10.11 **The password stays.** An account record keeps its password copy (§3). A passkey is one more way

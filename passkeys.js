@@ -194,7 +194,7 @@ export async function openWithPasskey(record, account, id, secret) {
  * Make a passkey for an account, in a browser, and get its secret for a new salt. Returns
  * `{ id, salt, secret }`, or throws with `.code` 'no-prf' when the passkey gives no secret.
  */
-export async function createPasskey({ rp, rpName = rp, namespace, alias, salt = null, credentials = globalThis.navigator?.credentials } = {}) {
+export async function createPasskey({ rp, rpName = rp, namespace, alias, salt = null, exclude = [], credentials = globalThis.navigator?.credentials } = {}) {
   salt ??= await rpSalt(rp); // §10.13
   const saltBytes = unb64url(salt);
   const created = await credentials.create({
@@ -204,6 +204,9 @@ export async function createPasskey({ rp, rpName = rp, namespace, alias, salt = 
       challenge: crypto.getRandomValues(new Uint8Array(32)),
       pubKeyCredParams: [{ type: 'public-key', alg: -7 }, { type: 'public-key', alg: -257 }],
       authenticatorSelection: { residentKey: 'required', userVerification: 'required' },
+      // Passkeys to make no second of (§10.10, rev 9), when the caller asks: a password manager already
+      // holding one of them refuses to make another. By default none: each device may have its own.
+      excludeCredentials: exclude.map((id) => ({ type: 'public-key', id: unb64url(id) })),
       extensions: { prf: { eval: { first: saltBytes } } },
     },
   });

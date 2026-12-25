@@ -278,3 +278,13 @@ test('§10.13 the relying party\'s salt is SHA-256 of pigeonidp-prf-v1|<rp>', as
   assert.equal(await rpSalt('peer.ooo'), want);
   assert.notEqual(await rpSalt('other.example'), want);
 });
+
+test('§10.10 a device may exclude the kept passkeys when making one, and by default excludes none (rev 9)', async () => {
+  const auth = fakeAuthenticator();
+  const kept = b64url(crypto.getRandomValues(new Uint8Array(16)));
+  await createPasskey({ rp: RP, namespace: NS, alias: 'Dan', exclude: [kept], credentials: auth });
+  const create = auth.asked[0].create;
+  assert.deepEqual(create.excludeCredentials.map((c) => ({ type: c.type, id: b64url(new Uint8Array(c.id)) })), [{ type: 'public-key', id: kept }]);
+  await createPasskey({ rp: RP, namespace: NS, alias: 'Dan', credentials: auth });
+  assert.deepEqual(auth.asked.at(-1).create.excludeCredentials, [], 'each device may have its own passkey');
+});
