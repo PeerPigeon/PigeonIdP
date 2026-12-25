@@ -154,13 +154,25 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
     let room = null;
     try {
       room = await open(accountRoom(account.namespace), { owner: account.pub, signingKeys: null });
-      const record = await read(room, 'public', PASSKEYS_KEY);
-      return record && (await verifyPasskeysRecord(record, account)) ? record : null;
+      return await readPasskeys(room, account);
     } catch {
       return null;
     } finally {
       await room?.close?.().catch?.(() => {});
     }
+  }
+
+  // An account's passkeys record, never "none" from a room no storage server is linked to yet (§10.12, rev 8):
+  // a device that added a passkey right after opening the page read none, wrote a record with only its own
+  // copy over the account's, and the other device's passkey stopped opening it (Dan, Dec 25: "one account, two
+  // different devices: that passkey isn't one of this account's").
+  async function readPasskeys(room, account) {
+    let record = await read(room, 'public', PASSKEYS_KEY);
+    if (!record && unlinked(room)) {
+      await linked(room);
+      record = await read(room, 'public', PASSKEYS_KEY);
+    }
+    return record && (await verifyPasskeysRecord(record, account)) ? record : null;
   }
 
   /**
@@ -171,11 +183,12 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
   async function publishPasskeys(record, account, keys) {
     if (!(await verifyPasskeysRecord(record, account))) throw new Error('not a valid passkeys record for this account');
     if (keys?.pub !== account.pub || !keys.priv) throw new Error("the keys are not this account's");
-    const now = await findPasskeys(account);
-    if (now && currentPasskeys(now, record) === now && now.seq >= record.seq) return 'stale';
     const room = await open(accountRoom(account.namespace), { owner: account.pub, signingKeys: { pub: keys.pub, priv: keys.priv } });
     try {
+      // The record it replaces is read through the linked room (§10.12), so a newer one is never written over.
       await linked(room);
+      const now = await readPasskeys(room, account);
+      if (now && currentPasskeys(now, record) === now && now.seq >= record.seq) return 'stale';
       await room.put('public', PASSKEYS_KEY, record, { waitForServers: true, requireServers: true });
     } finally {
       await room.close?.().catch?.(() => {});

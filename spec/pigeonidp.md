@@ -1,6 +1,6 @@
 # PigeonIdP specification
 
-**Revision:** 7 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`; `passkeys.js`)
+**Revision:** 8 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`; `passkeys.js`)
 **Status:** normative for PigeonIdP and for every app or server that reads, checks or stores accounts
 **Vectors:** [`vectors.json`](vectors.json), checked by `test/vectors.test.js`
 **Builds on:** UnSea (`unsea/spec/unsea.md`): key pairs (§2), hybrid signatures (§3.3), password
@@ -11,6 +11,10 @@ not normative.
 
 ## Changelog
 
+- **Revision 8:** §10.12, an account's passkeys record is read only through a room linked to a storage
+  server, by a reader and by a writer checking what it replaces. A device that added a passkey right after
+  its page opened read no record, wrote one with only its own copy, and the account's other passkey stopped
+  opening it (Dec 25, 2026).
 - **Revision 7:** §10.8, a passkey's owner is not called unknown from a room with no linked server (as
   §4.6), and §10.12, a handle record is read back after it is written. A sign-in without a name on a page
   that had just opened was told "that passkey isn't one of an account's here" before its rooms linked to a
@@ -364,7 +368,9 @@ in, not a replacement; with no passkey, or a browser without PRF, the password s
 10.12 **Kept means on a storage server**, as §4.5. The passkeys record and the handle record MUST be
 written only through rooms linked to a storage server, with PeerPigeon's `requireServers`, and a write
 no linked server took MUST fail with `no-servers`. A writer MUST NOT replace a passkeys record with one
-whose `seq` is not higher. Whenever an account's passkeys record is written, its handle record (§10.8)
+whose `seq` is not higher. The passkeys record MUST be read through a room linked to a storage
+server: a reader MUST NOT take "no record" from a room with none linked (it waits for a link, as §4.6), and
+a writer MUST read the record it replaces through the linked room it writes to (rev 8). Whenever an account's passkeys record is written, its handle record (§10.8)
 MUST be written too unless it is already there. After writing it, the writer MUST read it back and fail if it is not
 there, so a handle record that was not kept is never taken for one that was. A reader keeps only a passkeys record that passes
 §10.5 against the account's current record (§4.4), and only a handle record that passes §10.8.

@@ -262,3 +262,28 @@ test('§10.12 a handle record that is not kept is not taken for kept: claiming f
   const store = createAccountStore({ open: dropping });
   await assert.rejects(store.claimPasskeyUser(NS, 'Dan'), (error) => error.code === 'not-kept');
 });
+
+test('§10.12 a passkey added on a page whose room has not linked yet does not wipe the account\'s other passkeys (rev 8)', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  assert.equal(await a.store.publishPasskeys(a.passkeys, a.record, a.keys), 'ok'); // the first device's passkey
+  // The second device: its page just opened, the room links 400 ms later.
+  const opened = Date.now();
+  const page = createAccountStore({ open: serverOnly(servers, () => Date.now() - opened > 400), linkMs: 5000 });
+  const previous = await page.findPasskeys(a.record);
+  assert.equal(previous?.copies.length, 1, 'the first device\'s record, waited for, not "none"');
+  const second = await addPasskey(previous, { account: a.record, keys: a.keys, rp: 'peer.ooo', id: b64url(crypto.getRandomValues(new Uint8Array(16))), salt: newPasskeySalt(), secret: crypto.getRandomValues(new Uint8Array(32)), label: 'Mac', now: 30 });
+  assert.equal(await page.publishPasskeys(second, a.record, a.keys), 'ok');
+  assert.equal((await a.store.findPasskeys(a.record)).copies.length, 2, 'both passkeys kept');
+});
+
+test('§10.12 a writer never replaces a newer passkeys record it could not see before the link (rev 8)', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  assert.equal(await a.store.publishPasskeys(a.passkeys, a.record, a.keys), 'ok');
+  const fresh = await addPasskey(null, { account: a.record, keys: a.keys, rp: 'peer.ooo', id: b64url(crypto.getRandomValues(new Uint8Array(16))), salt: newPasskeySalt(), secret: crypto.getRandomValues(new Uint8Array(32)), label: 'Lost', now: 40 });
+  const opened = Date.now();
+  const page = createAccountStore({ open: serverOnly(servers, () => Date.now() - opened > 300), linkMs: 5000 });
+  assert.equal(await page.publishPasskeys(fresh, a.record, a.keys), 'stale');
+  assert.equal((await a.store.findPasskeys(a.record)).copies[0].label, 'Phone', 'the account\'s record stays');
+});
