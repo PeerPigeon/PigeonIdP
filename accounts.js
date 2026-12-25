@@ -155,7 +155,10 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
     try {
       room = await open(accountRoom(account.namespace), { owner: account.pub, signingKeys: null });
       return await readPasskeys(room, account);
-    } catch {
+    } catch (error) {
+      // No storage server linked: neither found nor "none" (§10.12), so a page never shows an account as
+      // having no passkeys when it only couldn't reach them (Dan, Dec 25: the iPhone said "No devices yet").
+      if (error?.code === 'no-servers') throw error;
       return null;
     } finally {
       await room?.close?.().catch?.(() => {});

@@ -287,3 +287,11 @@ test('§10.12 a writer never replaces a newer passkeys record it could not see b
   assert.equal(await page.publishPasskeys(fresh, a.record, a.keys), 'stale');
   assert.equal((await a.store.findPasskeys(a.record)).copies[0].label, 'Phone', 'the account\'s record stays');
 });
+
+test('§10.12 with no storage server linked, an account\'s passkeys are neither found nor called none: no-servers', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  await a.store.publishPasskeys(a.passkeys, a.record, a.keys);
+  const page = createAccountStore({ open: serverOnly(servers, () => false), linkMs: 300 });
+  await assert.rejects(page.findPasskeys(a.record), (error) => error.code === 'no-servers');
+});
