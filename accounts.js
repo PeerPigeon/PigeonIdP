@@ -192,14 +192,37 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
     await room.put('frozen', key, value, { waitForServers: true, requireServers: true }).catch((error) => {
       if (error?.code === 'no-servers') throw error; // a frozen slot already taken is fine: it can only hold this name
     });
+    // §10.12: read it back; a handle record that wasn't kept must not pass for one that was.
+    const back = await read(room, 'frozen', key);
+    if (!back || !(await checkPasskeyUser(key.slice('user/'.length), back))) {
+      throw Object.assign(new Error("The passkey's sign-in record wasn't kept. Try again in a moment."), { code: 'not-kept' });
+    }
     return 'ok';
   }
 
-  /** The account a passkey's user handle stands for: { namespace, alias }, or null (§10.8). */
-  async function findPasskeyUser(handle) {
+  /**
+   * The account a passkey's user handle stands for: { namespace, alias }, or null (§10.8). waitMs: keep
+   * asking that long. Never null from a room with no linked server: it waits for a link, asks once more,
+   * and fails no-servers if none comes (as find, §4.6).
+   */
+  async function findPasskeyUser(handle, { waitMs = 0 } = {}) {
     const hex = handle instanceof Uint8Array ? [...handle].map((b) => b.toString(16).padStart(2, '0')).join('') : String(handle).toLowerCase();
-    const value = await read(await usersRoom(), 'frozen', `user/${hex}`);
-    return value ? checkPasskeyUser(hex, value) : null;
+    const look = async (room) => {
+      const value = await read(room, 'frozen', `user/${hex}`);
+      return value ? checkPasskeyUser(hex, value) : null;
+    };
+    const deadline = Date.now() + Math.max(0, Number(waitMs) || 0);
+    for (;;) {
+      const room = await usersRoom();
+      const found = await look(room);
+      if (found) return found;
+      if (Date.now() >= deadline) {
+        if (!unlinked(room)) return null;
+        await linked(room);
+        return look(room);
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
   }
 
   let users = null;

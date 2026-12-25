@@ -213,3 +213,52 @@ test('§10.12 a store whose room never links fails no-servers instead of keeping
   const store = createAccountStore({ open: unlinkedOpen, linkMs: 300 });
   await assert.rejects(store.publishPasskeys(a.passkeys, a.record, a.keys), (e) => e.code === 'no-servers');
 });
+
+// A page's room whose records are on the storage servers only: until a server links, it reads nothing.
+function serverOnly(servers, linkedNow) {
+  return async (name, options) => {
+    const room = await servers.open(name, options);
+    return Object.assign(Object.create(room), {
+      serverCount: () => (linkedNow() ? 1 : 0),
+      retrieve: async (space, key, opts) => (linkedNow() ? room.retrieve(space, key, opts) : null),
+    });
+  };
+}
+
+test("§10.8 a passkey's owner is not called unknown before the room links: it is waited for, then found", async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  await a.store.publishPasskeys(a.passkeys, a.record, a.keys);
+  // A page that just opened (PigeonOS's login screen): its room links to a server 400 ms later.
+  const opened = Date.now();
+  const page = createAccountStore({ open: serverOnly(servers, () => Date.now() - opened > 400), linkMs: 5000 });
+  assert.deepEqual(await page.findPasskeyUser(await userHandle(NS, 'Dan')), { namespace: NS, alias: 'Dan' });
+});
+
+test('§10.8 with no storage server linked, a handle is neither found nor called unknown: no-servers', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  await a.store.publishPasskeys(a.passkeys, a.record, a.keys);
+  const page = createAccountStore({ open: serverOnly(servers, () => false), linkMs: 300 });
+  await assert.rejects(page.findPasskeyUser(await userHandle(NS, 'Dan')), (error) => error.code === 'no-servers');
+});
+
+test('§10.8 waitMs keeps asking: a handle record that arrives a moment later is found', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  const page = createAccountStore({ open: withLink(servers, () => 1) });
+  setTimeout(() => a.store.claimPasskeyUser(NS, 'Dan'), 300);
+  assert.deepEqual(await page.findPasskeyUser(await userHandle(NS, 'Dan'), { waitMs: 3000 }), { namespace: NS, alias: 'Dan' });
+});
+
+test('§10.12 a handle record that is not kept is not taken for kept: claiming fails', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  // A linked room whose writes vanish without an error.
+  const dropping = async (name, options) => Object.assign(Object.create(await servers.open(name, options)), {
+    serverCount: () => 1,
+    put: async () => {},
+  });
+  const store = createAccountStore({ open: dropping });
+  await assert.rejects(store.claimPasskeyUser(NS, 'Dan'), (error) => error.code === 'not-kept');
+});

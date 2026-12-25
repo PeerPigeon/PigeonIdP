@@ -1,6 +1,6 @@
 # PigeonIdP specification
 
-**Revision:** 6 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`; `passkeys.js`)
+**Revision:** 7 (describes pigeonidp 1.0.x: `records.js`, `accounts.js`, `notify.js`; `passkeys.js`)
 **Status:** normative for PigeonIdP and for every app or server that reads, checks or stores accounts
 **Vectors:** [`vectors.json`](vectors.json), checked by `test/vectors.test.js`
 **Builds on:** UnSea (`unsea/spec/unsea.md`): key pairs (§2), hybrid signatures (§3.3), password
@@ -11,6 +11,10 @@ not normative.
 
 ## Changelog
 
+- **Revision 7:** §10.8, a passkey's owner is not called unknown from a room with no linked server (as
+  §4.6), and §10.12, a handle record is read back after it is written. A sign-in without a name on a page
+  that had just opened was told "that passkey isn't one of an account's here" before its rooms linked to a
+  storage server (Dec 24, 2026).
 - **Revision 6:** chapter 10 added: passkeys. An account's keys sealed once more per passkey, with the
   passkey's PRF secret, in a separate signed record beside the account record, so a person signs in with
   a passkey (on the same device, or by QR code from a phone) and no password. Additive: the account
@@ -336,7 +340,9 @@ not read. To turn it into a name, the room `pigeonidp/passkey-users` holds one w
 record per handle, at key `user/<hex of the handle>`, with value `{ v: 1, namespace, alias }`. Anyone
 MAY write it; a reader MUST check that the handle computed from its `namespace` and `alias` is the key's
 handle, and MUST treat it as absent otherwise. (Write-once and checkable, so the first writer can only
-ever have written the right name.)
+ever have written the right name.) A reader MUST NOT call a handle unknown (no such record) from a room with no linked
+server: as §4.6, it MUST then wait for a link (up to `linkMs`), ask once more, and fail with `no-servers`
+if none links. A reader MAY keep asking for a while (`waitMs`) before saying it is unknown.
 
 10.9 **Signing in with a passkey.**
 1. Find the account (§4.4) and its current passkeys record (§10.5, §10.6). With no name given: ask with
@@ -359,7 +365,8 @@ in, not a replacement; with no passkey, or a browser without PRF, the password s
 written only through rooms linked to a storage server, with PeerPigeon's `requireServers`, and a write
 no linked server took MUST fail with `no-servers`. A writer MUST NOT replace a passkeys record with one
 whose `seq` is not higher. Whenever an account's passkeys record is written, its handle record (§10.8)
-MUST be written too unless it is already there. A reader keeps only a passkeys record that passes
+MUST be written too unless it is already there. After writing it, the writer MUST read it back and fail if it is not
+there, so a handle record that was not kept is never taken for one that was. A reader keeps only a passkeys record that passes
 §10.5 against the account's current record (§4.4), and only a handle record that passes §10.8.
 
 10.13 **One prompt without a name.** The relying party's salt is SHA-256 of the UTF-8 of
