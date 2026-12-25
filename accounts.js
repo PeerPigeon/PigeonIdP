@@ -170,11 +170,12 @@ export function createAccountStore({ open: openRoom, timeoutMs = 5000, linkMs = 
   // copy over the account's, and the other device's passkey stopped opening it (Dan, Dec 25: "one account, two
   // different devices: that passkey isn't one of this account's").
   async function readPasskeys(room, account) {
-    let record = await read(room, 'public', PASSKEYS_KEY);
-    if (!record && unlinked(room)) {
-      await linked(room);
-      record = await read(room, 'public', PASSKEYS_KEY);
-    }
+    if (unlinked(room)) await linked(room);
+    // As the servers have it now (PeerPigeon's fetch), not a copy this device kept from before: a device
+    // showed only its own passkey and would have written its next list over the newer one (§10.12, Dan,
+    // Dec 25: "the Pro doesn't show the Air I just added").
+    const fresh = typeof room?.fetch === 'function' ? await room.fetch('public', PASSKEYS_KEY).catch(() => null) : null;
+    const record = fresh?.value ?? await read(room, 'public', PASSKEYS_KEY);
     return record && (await verifyPasskeysRecord(record, account)) ? record : null;
   }
 

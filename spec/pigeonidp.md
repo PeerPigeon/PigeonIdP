@@ -378,7 +378,9 @@ written only through rooms linked to a storage server, with PeerPigeon's `requir
 no linked server took MUST fail with `no-servers`. A writer MUST NOT replace a passkeys record with one
 whose `seq` is not higher. The passkeys record MUST be read through a room linked to a storage
 server: a reader MUST NOT take "no record" from a room with none linked (it waits for a link, as §4.6), and
-a writer MUST read the record it replaces through the linked room it writes to (rev 8). Whenever an account's passkeys record is written, its handle record (§10.8)
+a writer MUST read the record it replaces through the linked room it writes to (rev 8). Both MUST read it
+as the storage servers have it now (PeerPigeon's `fetch`), not from a copy the device kept: a device showed
+only its own passkey after another device added one (rev 9, Dec 25, 2026). Whenever an account's passkeys record is written, its handle record (§10.8)
 MUST be written too unless it is already there. After writing it, the writer MUST read it back and fail if it is not
 there, so a handle record that was not kept is never taken for one that was. A reader keeps only a passkeys record that passes
 §10.5 against the account's current record (§4.4), and only a handle record that passes §10.8.

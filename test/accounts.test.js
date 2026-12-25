@@ -295,3 +295,23 @@ test('§10.12 with no storage server linked, an account\'s passkeys are neither 
   const page = createAccountStore({ open: serverOnly(servers, () => false), linkMs: 300 });
   await assert.rejects(page.findPasskeys(a.record), (error) => error.code === 'no-servers');
 });
+
+test('§10.12 the passkeys list is read as the servers have it now, not from a copy this device kept', async () => {
+  const servers = fakeServers();
+  const a = await passkeyAccount(servers);
+  await a.store.publishPasskeys(a.passkeys, a.record, a.keys);
+  const second = await addPasskey(a.passkeys, { account: a.record, keys: a.keys, rp: 'peer.ooo', id: b64url(crypto.getRandomValues(new Uint8Array(16))), salt: newPasskeySalt(), secret: crypto.getRandomValues(new Uint8Array(32)), label: 'Air', now: 50 });
+  await a.store.publishPasskeys(second, a.record, a.keys);
+  // A device whose room kept the first list: retrieve answers from that copy, fetch asks the servers.
+  const stale = structuredClone(a.passkeys);
+  const pro = async (name, options) => {
+    const room = await servers.open(name, options);
+    return Object.assign(Object.create(room), {
+      serverCount: () => 1,
+      retrieve: async (space, key) => (key === 'passkeys' ? { value: stale } : room.retrieve(space, key)),
+      fetch: async (space, key) => room.retrieve(space, key),
+    });
+  };
+  const page = createAccountStore({ open: pro });
+  assert.equal((await page.findPasskeys(a.record)).copies.length, 2, 'both devices, as on the servers');
+});
